@@ -61,7 +61,7 @@ AI-IOT-HomeAssist/
         | textsetting | mode | heartbeat
 ```
 
-详细架构与功能说明见：[IoT智能控制系统架构及功能.md](./iot-web-ai/v/docs/IoT智能控制系统架构及功能.md)
+详细架构与功能说明见：[IoT智能控制系统架构及功能.md](./iot-web-ai/docs/IoT智能控制系统架构及功能.md)
 
 ### 核心能力
 
