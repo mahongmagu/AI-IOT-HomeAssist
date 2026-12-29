@@ -4,8 +4,8 @@
 //       触发对一个或多个设备单元的动作（control ON/OFF、设置 data/text 值、执行其他场景）。
 //
 // 挂载方式（与 OTA/ota-routes.js 相同的双服务挂载模式）：
-//   配置服务 server-config.js(6001) : app.use(require('./server-auto').router)
-//   控制服务 server-control-tcp.js(6002): const auto = require('./server-auto'); app.use(auto.router); auto.startEngine();
+//   配置服务 server-config.js(3001) : app.use(require('./server-auto').router)
+//   控制服务 server-control-tcp.js(3002): const auto = require('./server-auto'); app.use(auto.router); auto.startEngine();
 //
 // 说明：
 //   - CRUD 路由在两个服务均可用，数据存储于 data/scenes.json（原子写入，两进程共享同一文件）
@@ -47,10 +47,9 @@ const SCENES_FILE = path.join(DATA_DIR, 'scenes.json');
 const DEVICES_FILE = path.join(__dirname, 'devices.json');
 const TRIGGER_LOG_FILE = path.join(DATA_DIR, 'scene-trigger-log.json');
 const MAX_TRIGGER_LOG = 200; // 最多保留200条触发记录
-const MQTT_INTERNAL_SERVER = process.env.MQTT_INTERNAL_SERVER || 'mqtt://192.168.1.40:1883';
+const MQTT_INTERNAL_SERVER = process.env.MQTT_INTERNAL_SERVER || 'mqtt://<your-IP>:1883';
 const MQTT_TOPIC_PREFIX = process.env.MQTT_TOPIC_PREFIX || 'iot/device';
-const MQTT_USERNAME = process.env.MQTT_USERNAME;
-const MQTT_PASSWORD = process.env.MQTT_PASSWORD;
+const auth = require('./auth');
 
 const NUMERIC_OPERATORS = ['>', '>=', '<', '<=', '==', '!='];
 const MAX_SCENE_DEPTH = 5; // 场景嵌套执行最大深度（防止循环引用）
@@ -146,23 +145,39 @@ function getDeviceStatus(unitId) {
 // ========== MQTT 客户端（懒加载，进程内单例） ==========
 let mqttClient = null;
 function getMqttClient() {
-  if (!mqttClient) {
-    mqttClient = mqtt.connect(MQTT_INTERNAL_SERVER, {
-      username: MQTT_USERNAME,
-      password: MQTT_PASSWORD,
-      reconnectPeriod: 5000,
-      clientId: 'auto_' + Math.random().toString(16).slice(2, 10)
-    });
-    mqttClient.on('connect', () => {
-      console.log('[场景自动化] MQTT客户端连接成功');
-    });
-    mqttClient.on('error', (e) => {
-      console.error('[场景自动化] MQTT错误:', e.message);
-    });
-    mqttClient.on('reconnect', () => {
-      console.log('[场景自动化] MQTT正在重连...');
-    });
+  const cred = auth.getMqttCredentials();
+  // 凭据尚未就绪时，不创建客户端，稍后重试
+  if (!cred || !cred.username || !cred.password) {
+    if (!mqttClient) {
+      // 避免重复打印警告
+      console.warn('[场景自动化] MQTT凭据未就绪，延迟创建客户端...');
+    }
+    return null;
   }
+  // 若已创建但用户名不同（凭据中途变化），重建
+  if (mqttClient && mqttClient._autoUser === cred.username) {
+    return mqttClient;
+  }
+  if (mqttClient) {
+    mqttClient.end(true);
+    mqttClient = null;
+  }
+  mqttClient = mqtt.connect(MQTT_INTERNAL_SERVER, {
+    username: cred.username,
+    password: cred.password,
+    reconnectPeriod: 5000,
+    clientId: 'auto_' + Math.random().toString(16).slice(2, 10)
+  });
+  mqttClient._autoUser = cred.username;
+  mqttClient.on('connect', () => {
+    console.log('[场景自动化] MQTT客户端连接成功');
+  });
+  mqttClient.on('error', (e) => {
+    console.error('[场景自动化] MQTT错误:', e.message);
+  });
+  mqttClient.on('reconnect', () => {
+    console.log('[场景自动化] MQTT正在重连...');
+  });
   return mqttClient;
 }
 
@@ -389,30 +404,38 @@ function startEngine() {
   if (engineStarted) return;
   engineStarted = true;
 
-  const client = getMqttClient();
   const stateTopic = `${MQTT_TOPIC_PREFIX}/+/state`;
 
-  const doSubscribe = () => {
-    client.subscribe(stateTopic, { qos: 1 }, (err) => {
-      if (err) console.error('[场景自动化] 订阅状态主题失败:', err.message);
-      else console.log(`[场景自动化] 引擎已启动，订阅状态主题: ${stateTopic}`);
+  let bootPriority = 0;
+  const boot = () => {
+    const client = getMqttClient();
+    if (!client) {
+      // 凭据未就绪，稍后重试启动引擎
+      bootPriority++;
+      if (bootPriority >= 100) { console.error('[场景自动化] 引擎启动等待凭据超时'); return; }
+      setTimeout(boot, 500);
+      return;
+    }
+    const doSubscribe = () => {
+      client.subscribe(stateTopic, { qos: 1 }, (err) => {
+        if (err) console.error('[场景自动化] 订阅状态主题失败:', err.message);
+        else console.log(`[场景自动化] 引擎已启动，订阅状态主题: ${stateTopic}`);
+      });
+    };
+    if (client.connected) doSubscribe();
+    client.on('connect', doSubscribe);
+    client.on('message', async (topic, message) => {
+      const parts = topic.split('/');
+      if (parts.length !== 4 || parts[0] + '/' + parts[1] !== MQTT_TOPIC_PREFIX) return;
+      if (parts[3] !== 'state') return;
+      const unitId = parts[2];
+      let val;
+      try { val = JSON.parse(message.toString()); } catch { val = message.toString(); }
+      stateCache[unitId] = val;
+      await evaluateAll('state:' + unitId);
     });
   };
-
-  if (client.connected) doSubscribe();
-  client.on('connect', doSubscribe);
-
-  client.on('message', async (topic, message) => {
-    const parts = topic.split('/');
-    // iot/device/{unitId}/state
-    if (parts.length !== 4 || parts[0] + '/' + parts[1] !== MQTT_TOPIC_PREFIX) return;
-    if (parts[3] !== 'state') return;
-    const unitId = parts[2];
-    let val;
-    try { val = JSON.parse(message.toString()); } catch { val = message.toString(); }
-    stateCache[unitId] = val;
-    await evaluateAll('state:' + unitId);
-  });
+  boot();
 
   // 每30秒兜底评估一次（覆盖场景刚创建/启用时条件已满足的情况）
   setInterval(() => evaluateAll('periodic').catch(() => {}), 30000);
@@ -456,7 +479,12 @@ async function evaluateAll(source) {
 }
 
 // ========== Express 路由 ==========
+let authMiddleware = (req, res, next) => next();   // 默认放行，由调用方按需注入
+function setAuthMiddleware(middleware) {
+  authMiddleware = middleware;
+}
 const router = express.Router();
+router.use((req, res, next) => authMiddleware(req, res, next));
 
 function genSceneId() {
   return 'scene_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6);
@@ -629,4 +657,4 @@ router.post('/api/scenes/:sceneId/trigger', async (req, res) => {
   }
 });
 
-module.exports = { router, startEngine, executeScene, evalSceneConditions };
+module.exports = { router, startEngine, executeScene, evalSceneConditions, setAuthMiddleware };

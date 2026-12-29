@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AIIoTAndroid" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/primary_color</item>
+        <item name="android:statusBarColor">#FF1E3A5F</item>
+    </style>
+</resources>

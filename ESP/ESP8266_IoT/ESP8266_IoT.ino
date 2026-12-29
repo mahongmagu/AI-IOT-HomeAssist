@@ -5,16 +5,17 @@
 #include <ArduinoOTA.h>
 
 // WiFi配置
-const char* ssid = "xxxx";
-const char* password = "xxxxxxx";
+const char* ssid = "<your-WIFI>";
+const char* password = "<your-Password>";
 
 // MQTT配置
-const char* mqttServer = "192.168.1.40";
+const char* mqttServer = "<your-IP>";
 const int mqttPort = 1883;
-const char* mqttUser = "xxxx";
-const char* mqttPassword = "xxxxxxxx";
+const char* mqttUser = "<your-user-ID>";
+const char* mqttPassword = "<your-Password>";
 const char* deviceId = "baomujian-sdj-40858013";  // 设备组ID
 const char* unitId = "baomujian-sdj-40858013_kaiguan-2966";  // 设备单元ID
+const char* heartbeatId = "baomujian-sdj-40858013-heartbeat";  // 心跳单元ID（固定：{设备组ID}-heartbeat）
 
 // WiFi和MQTT客户端
 WiFiClient espClient;
@@ -23,9 +24,10 @@ PubSubClient client(espClient);
 // 主题字符串（运行时构建）
 String topicControl;
 String topicState;
+String topicHeartbeat;  // 心跳主题（发布，retain恒为false，服务端统一离线判定信号源）
 
 // 引脚定义
-const int RELAY_PIN = 2;  // 继电器控制引脚
+const int RELAY_PIN = 0;  // 继电器控制引脚
 
 // 设备状态
 String deviceState = "OFF";
@@ -52,8 +54,16 @@ void setupWiFi() {
 
 // 构建主题字符串
 void buildTopics() {
-  topicControl = String("iotxxx/devicename/") + String(unitId) + "/control";
-  topicState = String("iotxxx/devicename/") + String(unitId) + "/state";
+  topicControl = String("iot/device/") + String(unitId) + "/control";
+  topicState = String("iot/device/") + String(unitId) + "/state";
+  topicHeartbeat = String("iot/device/") + String(heartbeatId) + "/heartbeat";
+}
+
+// 发布心跳（服务端统一离线判定信号源；retain恒为false，防止重连重放干扰离线判定）
+void publishHeartbeat() {
+  if (client.connected()) {
+    client.publish(topicHeartbeat.c_str(), "1", false);
+  }
 }
 
 // 重新连接MQTT
@@ -69,6 +79,9 @@ void reconnect() {
       client.subscribe(topicControl.c_str());
       Serial.print("已订阅主题: ");
       Serial.println(topicControl);
+
+      // 连接成功后立即发一次性跳，服务端尽快确认在线
+      publishHeartbeat();
     } else {
       Serial.print("连接失败, rc=");
       Serial.print(client.state());
@@ -107,10 +120,10 @@ void callback(char* topic, byte* payload, unsigned int length) {
   }
 }
 
-// 发布状态
+// 发布状态（持久运行状态，retained确保设备重启/服务重启后状态可恢复）
 void publishState() {
   if (client.connected()) {
-    client.publish(topicState.c_str(), deviceState.c_str());
+    client.publish(topicState.c_str(), deviceState.c_str(), true);
     Serial.print("发布状态: ");
     Serial.println(deviceState);
   }
@@ -136,6 +149,15 @@ void setup() {
   client.setCallback(callback);
   
   // OTA配置
+  ArduinoOTA.setHostname("baomujian-sdj");  // 设置设备主机名，便于OTA发现
+  
+  // 初始化mDNS（OTA设备发现必需）
+  if (!MDNS.begin("esp8266")) {
+    Serial.println("MDNS初始化失败");
+  } else {
+    Serial.println("MDNS初始化成功");
+  }
+  
   ArduinoOTA.onStart([]() {
     Serial.println("OTA更新开始");
     // 在OTA更新前关闭继电器
@@ -163,6 +185,10 @@ void setup() {
   ArduinoOTA.begin();
   
   Serial.println("OTA服务已启动");
+  Serial.print("设备主机名: ");
+  Serial.println(ArduinoOTA.getHostname());
+  Serial.print("设备主机名: ");
+  Serial.println(ArduinoOTA.getHostname());
   
   // 初始状态上报
   publishState();
@@ -178,10 +204,11 @@ void loop() {
   }
   client.loop();
   
-  // 定时上报状态（每60秒）
+  // 定时上报状态与心跳（每60秒；心跳用于服务端统一离线判定，间隔需 < 离线超时5分钟）
   static unsigned long lastPublish = 0;
   if (millis() - lastPublish > 60000) {
     lastPublish = millis();
     publishState();
+    publishHeartbeat();
   }
 }

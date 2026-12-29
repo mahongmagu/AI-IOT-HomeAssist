@@ -1,75 +1,4 @@
 {
-  "AC01": {
-    "name": "AC01",
-    "displayName": "空调一",
-    "id": "keting-AC-23343313",
-    "location": "客厅",
-    "lowPower": true,
-    "units": [
-      {
-        "id": "keting-AC-23343313_kg01-6432",
-        "name": "kg01",
-        "status": "AUTO",
-        "type": "control"
-      },
-      {
-        "id": "keting-AC-23343313_kongzhimoshi-5321",
-        "name": "控制模式",
-        "status": "手动",
-        "type": "data"
-      },
-      {
-        "id": "keting-AC-23343313_wendushangxian-6735",
-        "name": "温度上限",
-        "status": "28",
-        "type": "data"
-      },
-      {
-        "id": "keting-AC-23343313_wenduxiaxian-5249",
-        "name": "温度下限",
-        "status": "20",
-        "type": "data"
-      },
-      {
-        "id": "keting-AC-23343313_qishijiaodu-9064",
-        "name": "起始角度",
-        "status": "0",
-        "type": "data"
-      },
-      {
-        "id": "keting-AC-23343313_zhongzhijiaodu-1986",
-        "name": "终止角度",
-        "status": "60",
-        "type": "data"
-      },
-      {
-        "id": "keting-AC-23343313_huanxingshijian-7645",
-        "name": "唤醒时间",
-        "status": "5",
-        "type": "data"
-      }
-    ]
-  },
-  "wdj": {
-    "name": "wdj",
-    "displayName": "温度计",
-    "id": "keting-wdj-46716033",
-    "location": "客厅",
-    "units": [
-      {
-        "id": "keting-wdj-46716033_wdcgq-8684",
-        "name": "温度传感器",
-        "status": "25",
-        "type": "state"
-      },
-      {
-        "id": "keting-wdj-46716033_fasongjiange-6920",
-        "name": "发送间隔",
-        "status": "30",
-        "type": "data"
-      }
-    ]
-  },
   "sdj": {
     "name": "sdj",
     "displayName": "扫地机",
@@ -81,68 +10,12 @@
         "name": "开关",
         "status": "OFF",
         "type": "control"
-      }
-    ]
-  },
-  "shg": {
-    "name": "shg",
-    "displayName": "珊瑚缸",
-    "id": "keting-shg-64771774",
-    "location": "客厅",
-    "units": [
-      {
-        "id": "keting-shg-64771774_fengshan-0838",
-        "name": "风扇",
-        "status": "OFF",
-        "type": "control"
       },
       {
-        "id": "keting-shg-64771774_yangqi-0041",
-        "name": "氧气",
-        "status": "ON",
-        "type": "control"
-      },
-      {
-        "id": "keting-shg-64771774_weishi-3278",
-        "name": "喂食",
-        "status": "ON",
-        "type": "control"
-      },
-      {
-        "id": "keting-shg-64771774_gongshui-5747",
-        "name": "供水",
-        "status": "ON",
-        "type": "control"
-      },
-      {
-        "id": "keting-shg-64771774_gaoshuiweichuanganqi-5209",
-        "name": "高水位传感器",
-        "status": "ON",
-        "type": "state"
-      },
-      {
-        "id": "keting-shg-64771774_dishuiweichuanganqi-9611",
-        "name": "低水位传感器",
-        "status": "ON",
-        "type": "state"
-      },
-      {
-        "id": "keting-shg-64771774_wenduchuanganqi-5906",
-        "name": "温度传感器",
-        "status": "35",
-        "type": "state"
-      },
-      {
-        "id": "keting-shg-64771774_wendushangxianzhi-3641",
-        "name": "温度上限值",
-        "status": "31",
-        "type": "data"
-      },
-      {
-        "id": "keting-shg-64771774_wenduxiaxianzhi-1602",
-        "name": "温度下线值",
-        "status": "26",
-        "type": "data"
+        "id": "baomujian-sdj-40858013-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
       }
     ]
   },
@@ -155,8 +28,41 @@
       {
         "id": "keting-ktd-60614408_ketingdeng-8634",
         "name": "客厅灯",
-        "status": "OFF",
+        "status": "ON",
         "type": "control"
+      },
+      {
+        "id": "keting-ktd-60614408-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      }
+    ]
+  },
+  "kqyws": {
+    "name": "kqyws",
+    "displayName": "孔雀鱼喂食",
+    "id": "keting-kqyws-30616007",
+    "location": "客厅",
+    "units": [
+      {
+        "id": "keting-kqyws-30616007_weishiqi-0344",
+        "name": "喂食器",
+        "status": "ON",
+        "type": "control",
+        "customIcon": "🐟"
+      },
+      {
+        "id": "keting-kqyws-30616007_weishisudu-8389",
+        "name": "喂食速度",
+        "status": "45",
+        "type": "data"
+      },
+      {
+        "id": "keting-kqyws-30616007-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
       }
     ]
   },
@@ -170,13 +76,20 @@
         "id": "keting-dskg-70483120_dianshi-9088",
         "name": "电视",
         "status": "OFF",
-        "type": "control"
+        "type": "control",
+        "customIcon": "📺"
       },
       {
         "id": "keting-dskg-70483120_jidinghe-9921",
         "name": "机顶盒",
         "status": "OFF",
         "type": "control"
+      },
+      {
+        "id": "keting-dskg-70483120-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
       }
     ]
   },
@@ -197,71 +110,348 @@
         "name": "喂食速度",
         "status": "30",
         "type": "data"
+      },
+      {
+        "id": "keting-lyws-57134878-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
       }
     ]
   },
-  "ys01": {
-    "name": "ys01",
-    "displayName": "演示设备",
-    "id": "shufang-ys01-33220147",
-    "location": "书房",
+  "lyg": {
+    "name": "lyg",
+    "displayName": "鲤鱼缸",
+    "id": "keting-lyg-95175777",
+    "location": "客厅",
     "units": [
       {
-        "id": "shufang-ys01-33220147_youyanjikaiguan-6759",
-        "name": "油烟机开关",
+        "id": "keting-lyg-95175777_deng-6722",
+        "name": "鲤鱼灯",
+        "status": "ON",
+        "type": "control",
+        "customIcon": "💡"
+      },
+      {
+        "id": "keting-lyg-95175777_yangqi-4943",
+        "name": "氧气",
+        "status": "OFF",
+        "type": "control"
+      },
+      {
+        "id": "keting-lyg-95175777-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      }
+    ]
+  },
+  "xiaochou-yg": {
+    "name": "xiaochou-yg",
+    "displayName": "小丑鱼缸",
+    "id": "keting-xiaochou-yg-68869937",
+    "location": "客厅",
+    "units": [
+      {
+        "id": "keting-xiaochou-yg-68869937_FAN_PIN-9790",
+        "name": "风扇",
+        "status": "OFF",
+        "type": "control",
+        "customIcon": "❄️",
+        "modeCapable": true,
+        "modeManual": false,
+        "autoState": "OFF",
+        "manualState": "OFF"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_PUMP_PIN-3073",
+        "name": "水泵",
+        "status": "OFF",
+        "type": "control",
+        "customIcon": "🚰",
+        "modeCapable": true,
+        "modeManual": false,
+        "autoState": "OFF",
+        "manualState": "OFF"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_Oxygen-PIN-3289",
+        "name": "氧气",
+        "status": "OFF",
+        "type": "control"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_FOOD_PIN_-9043",
+        "name": "喂食",
         "status": "ON",
         "type": "control"
       },
       {
-        "id": "shufang-ys01-33220147_test01-7522",
-        "name": "test01",
-        "status": "20",
+        "id": "keting-xiaochou-yg-68869937_TEMP-Sensor-9572",
+        "name": "温度传感器",
+        "status": "27",
         "type": "state",
-        "customIcon": "🌀"
-      }
-    ]
-  },
-  "ys02": {
-    "name": "ys02",
-    "displayName": "演示设备02",
-    "id": "kewo-ys02-62982554",
-    "location": "客卧",
-    "units": [
-      {
-        "id": "kewo-ys02-62982554_ys001-7911",
-        "name": "ys001",
-        "status": "ON",
-        "type": "control",
-        "customIcon": "📡"
+        "customIcon": "🌡️"
       },
       {
-        "id": "kewo-ys02-62982554_ys002-8530",
-        "name": "ys002",
-        "status": "101",
-        "type": "state"
+        "id": "keting-xiaochou-yg-68869937_TEMP_INTERVAL-6973",
+        "name": "温度检测时间间隔（分钟）",
+        "status": "15",
+        "type": "data"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_TEMP-LOW-5570",
+        "name": "温度下限",
+        "status": "25",
+        "type": "data"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_TEMP-HIGH-8904",
+        "name": "温度上限",
+        "status": "27",
+        "type": "data"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_WATER_HIGH_PIN-9118",
+        "name": "高水位传感器",
+        "status": "unknown",
+        "type": "state",
+        "customIcon": "💦"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_WATER_LOW_PIN_-2640",
+        "name": "低水位传感器",
+        "status": "unkonw",
+        "type": "state",
+        "customIcon": "💦"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_WATER_INTERVAL_S-1272",
+        "name": "水位监测间隔（分钟）",
+        "status": "30",
+        "type": "data"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937_feedspeed-9507",
+        "name": "喂食速度（ms）",
+        "status": "30",
+        "type": "data"
+      },
+      {
+        "id": "keting-xiaochou-yg-68869937-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
       }
-    ]
+    ],
+    "lowPower": false
   },
-  "kqyws": {
-    "name": "kqyws",
-    "displayName": "孔雀鱼喂食",
-    "id": "keting-kqyws-30616007",
+  "shg": {
+    "name": "shg",
+    "displayName": "珊瑚缸",
+    "id": "keting-shg-64771774",
     "location": "客厅",
     "units": [
       {
-        "id": "keting-kqyws-30616007_weishiqi-0344",
-        "name": "喂食器",
+        "id": "keting-shg-64771774_fengshan-0838",
+        "name": "风扇",
         "status": "OFF",
         "type": "control",
-        "customIcon": "🐟"
+        "modeCapable": true,
+        "modeManual": false,
+        "autoState": "OFF",
+        "manualState": "OFF"
       },
       {
-        "id": "keting-kqyws-30616007_weishisudu-8389",
-        "name": "喂食速度",
-        "status": "20",
-        "type": "data"
+        "id": "keting-shg-64771774_gongshui-5747",
+        "name": "水泵",
+        "status": "OFF",
+        "type": "control",
+        "modeCapable": true,
+        "modeManual": true,
+        "autoState": "OFF",
+        "manualState": "OFF"
+      },
+      {
+        "id": "keting-shg-64771774_yangqi-0041",
+        "name": "氧气",
+        "status": "OFF",
+        "type": "control"
+      },
+      {
+        "id": "keting-shg-64771774_weishi-3278",
+        "name": "喂食",
+        "status": "ON",
+        "type": "control"
+      },
+      {
+        "id": "keting-shg-64771774_gaoshuiweichuanganqi-5209",
+        "name": "高水位传感器",
+        "status": "ON",
+        "type": "state",
+        "customIcon": "💦"
+      },
+      {
+        "id": "keting-shg-64771774_dishuiweichuanganqi-9611",
+        "name": "低水位传感器",
+        "status": "ON",
+        "type": "state",
+        "customIcon": "💦"
+      },
+      {
+        "id": "keting-shg-64771774_wenduchuanganqi-5906",
+        "name": "温度传感器",
+        "status": "35",
+        "type": "state",
+        "customIcon": "🌡️"
+      },
+      {
+        "id": "keting-shg-64771774_wendushangxianzhi-3641",
+        "name": "温度上限值",
+        "status": "27.5",
+        "type": "data",
+        "customIcon": "🔢"
+      },
+      {
+        "id": "keting-shg-64771774_wenduxiaxianzhi-1602",
+        "name": "温度下线值",
+        "status": "25",
+        "type": "data",
+        "customIcon": "🔢"
+      },
+      {
+        "id": "keting-shg-64771774-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      },
+      {
+        "id": "keting-shg-64771774_wendujianceshijianjiange-1210",
+        "name": "温度监测时间间隔（分钟）",
+        "status": "30",
+        "type": "data",
+        "customIcon": "⏰"
+      },
+      {
+        "id": "keting-shg-64771774_shuiweijiancejiange-8708",
+        "name": "水位监测间隔（分钟）",
+        "status": "30",
+        "type": "data",
+        "customIcon": "⏰"
+      },
+      {
+        "id": "keting-shg-64771774_weishiqisudu-6053",
+        "name": "喂食器速度",
+        "status": "30",
+        "type": "data",
+        "customIcon": "⏰"
       }
     ]
   },
-  "lastUpdated": "2026-09-08T07:15:56.861Z"
+  "wdj": {
+    "name": "wdj",
+    "displayName": "温度计",
+    "id": "keting-wdj-46716033",
+    "location": "客厅",
+    "units": [
+      {
+        "id": "keting-wdj-46716033_wdcgq-8684",
+        "name": "温度传感器",
+        "status": "25",
+        "type": "state",
+        "customIcon": "🌡️"
+      },
+      {
+        "id": "keting-wdj-46716033_fasongjiange-6920",
+        "name": "唤醒时间",
+        "status": "30",
+        "type": "data",
+        "customIcon": "🔢"
+      },
+      {
+        "id": "keting-wdj-46716033_wdjstatus-2275",
+        "name": "wdjstatus",
+        "status": "init",
+        "type": "text"
+      },
+      {
+        "id": "keting-wdj-46716033-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      }
+    ],
+    "lowPower": true
+  },
+  "AC01": {
+    "name": "AC01",
+    "displayName": "空调一",
+    "id": "keting-AC-23343313",
+    "location": "客厅",
+    "units": [
+      {
+        "id": "keting-AC-23343313_kg01-6432",
+        "name": "kg01",
+        "status": "OFF",
+        "type": "control",
+        "customIcon": "❄️"
+      },
+      {
+        "id": "keting-AC-23343313_qishijiaodu-9064",
+        "name": "起始角度",
+        "status": "0",
+        "type": "data",
+        "customIcon": "🔢"
+      },
+      {
+        "id": "keting-AC-23343313_zhongzhijiaodu-1986",
+        "name": "终止角度",
+        "status": "180",
+        "type": "data",
+        "customIcon": "🔢"
+      },
+      {
+        "id": "keting-AC-23343313_huanxingshijian-7645",
+        "name": "唤醒时间",
+        "status": "5",
+        "type": "data",
+        "customIcon": "👀"
+      },
+      {
+        "id": "keting-AC-23343313-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      }
+    ],
+    "lowPower": true
+  },
+  "ys01": {
+    "name": "ys01",
+    "displayName": "演示-01",
+    "id": "0000-ys01-63228566",
+    "location": null,
+    "units": [
+      {
+        "id": "0000-ys01-63228566_zt01-0914",
+        "name": "zt01",
+        "status": "15",
+        "type": "state"
+      },
+      {
+        "id": "0000-ys01-63228566_kg01-4193",
+        "name": "kg01",
+        "status": "OFF",
+        "type": "control"
+      },
+      {
+        "id": "0000-ys01-63228566-heartbeat",
+        "name": "心跳",
+        "status": "1",
+        "type": "heartbeat"
+      }
+    ],
+    "lowPower": false
+  },
+  "lastUpdated": "2026-11-30T11:04:02.932Z"
 }

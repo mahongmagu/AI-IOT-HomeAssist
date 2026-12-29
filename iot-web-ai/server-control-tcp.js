@@ -9,11 +9,17 @@ const { ChatOllama } = require('@langchain/ollama');
 const DataManager = require('./data-manager');
 const fs = require('fs');
 const http = require('http');
+const auth = require('./auth');
+const { readRequiredPort } = require('./ports');
+let configServiceToken = null;
+
 
 const app = express();
 const dataManager = new DataManager('./devices.json');
 
-const CONFIG_SERVICE_PORT = parseInt(process.env.CONFIG_SERVICE_PORT) || 6001;
+// 端口强制从 .env 读取，缺失/非法时启动报错（ports.js），禁止硬编码回退
+const CONFIG_SERVICE_PORT = readRequiredPort('CONFIG_SERVICE_PORT');
+const WS_PORT = readRequiredPort('WS_PORT');
 
 // 为所有日志添加时间戳
 const originalConsoleLog = console.log.bind(console);
@@ -60,9 +66,29 @@ function saveSchedules(schedules) {
   try {
     fs.writeFileSync(SCHEDULES_FILE, JSON.stringify(schedules, null, 2));
     console.log('[定时任务] 任务已保存到文件');
+    // 任务发生任何变更（AI创建/手动增删改/启停/执行）后实时通知所有在线前端
+    broadcastScheduleUpdate();
   } catch (error) {
     console.error('[定时任务] 保存任务文件失败:', error.message);
   }
+}
+
+// 定时任务变更通知主题：server-status-ws 订阅后经 WebSocket 推送给所有前端
+const SCHEDULE_UPDATE_TOPIC = 'iot/system/schedule-update';
+
+// 通过内网MQTT广播定时任务变更（qos 0 即可，仅作为前端刷新信号）
+function broadcastScheduleUpdate() {
+  if (!mqttConnected) {
+    console.log('[定时任务] MQTT未连接，跳过变更广播');
+    return;
+  }
+  client.publish(SCHEDULE_UPDATE_TOPIC, JSON.stringify({ type: 'schedule-update', timestamp: Date.now() }), { qos: 0 }, (err) => {
+    if (err) {
+      console.error('[定时任务] 变更广播发送失败:', err);
+    } else {
+      console.log(`[定时任务] 变更广播已发送: ${SCHEDULE_UPDATE_TOPIC}`);
+    }
+  });
 }
 
 // ===== 中文时间解析支持 =====
@@ -98,6 +124,12 @@ function chineseToNumber(ch) {
  * @returns {string|null} - 相对时间字符串，如 "20分钟"、"1小时"，如果无法提取则返回null
  */
 function extractRelativeTime(text) {
+  // 匹配模式: 时长格式 + 后（App 快速选择，如 "01:00:00后" 表示 1 小时后）
+  const durationAfterMatch = text.match(/(\d{1,2}):(\d{2}):(\d{2})\s*后/);
+  if (durationAfterMatch) {
+    return `${durationAfterMatch[1]}:${durationAfterMatch[2]}:${durationAfterMatch[3]}`;
+  }
+
   // 匹配模式: 阿拉伯数字 + 时间单位 + 后
   // 例如: "5分钟后"、"30秒后"、"1小时后"
   const arabicMatch = text.match(/(\d+)\s*(分钟|分|小时|时|秒)\s*后/);
@@ -142,7 +174,39 @@ function extractRelativeTime(text) {
   return null;
 }
 
+/**
+ * 归一化全角时间字符：全角冒号"：" -> ":"，全角数字 -> 半角数字
+ * （如用户输入 "晚上7：25开电视"，全角冒号会导致时间解析正则无法命中）
+ */
+function normalizeFullWidthChars(text) {
+  return String(text || '')
+    .replace(/：/g, ':')
+    .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+}
+
+/**
+ * 检测文本是否包含定时意图（明确时刻/周期/日期/相对时间）。
+ * 用于 /api/ai-advanced 守卫：防止"19:25开电视"这类含时刻的指令被立即执行而非创建定时任务。
+ * 高精度设计：仅匹配明确的定时信号，"打开电视"、"开一点灯"等即时指令不会误判。
+ */
+function containsScheduleIntent(text) {
+  const normalized = normalizeFullWidthChars(String(text || ''));
+  // 明确的数字时刻：19:25、7:30（含全角冒号，已归一化）
+  if (/\d{1,2}\s*:\s*\d{1,2}/.test(normalized)) return true;
+  // 阿拉伯数字+点：7点开电视（数字+点几乎必为时刻）
+  if (/\d{1,2}\s*点/.test(normalized)) return true;
+  // 时间段词+时刻：晚上7点开灯、下午三点半关窗帘、凌晨2:15喂食
+  if (/(凌晨|早上|上午|中午|下午|晚上)[^，。,]*?[零一二三四五六七八九十两0-9]{1,3}\s*(点|时|:)/.test(normalized)) return true;
+  // 相对时间：5分钟后、半小时后、三十秒后、两小时后
+  if (/[0-9零一二两三四五六七八九十半]+\s*(分钟|分|小时|时|秒)\s*后/.test(normalized)) return true;
+  // 周期/日期/定时词汇
+  if (/(每天|每周|每月|每年|工作日|周一|周二|周三|周四|周五|周六|周日|周末|明天|后天|大后天|定时|提醒|预约)/.test(normalized)) return true;
+  return false;
+}
+
 function parseTimeOfDay(text) {
+  // 归一化全角字符后再解析（如 "晚上7：25" 中的全角冒号）
+  text = normalizeFullWidthChars(text);
   // 查找诸如“下午两点半”、“晚上6点10分”、“6:10”等形式
   const meridiemMatch = text.match(/(凌晨|早上|上午|中午|下午|晚上)/);
   const meridiem = meridiemMatch ? meridiemMatch[1] : null;
@@ -150,14 +214,19 @@ function parseTimeOfDay(text) {
   // 数字或中文数字小时
   const hourMatch = text.match(/([0-9]{1,2}|[零一二三四五六七八九十两]{1,3})\s*(点|时|:)/);
   let hour = null;
-  if (hourMatch) hour = chineseToNumber(hourMatch[1]);
+  if (hourMatch) hour = chineseToNumber(hourMatch[1]) || 0;
 
   // 分钟
   let minute = 0;
-  const minuteMatch = text.match(/点(?:钟)?\s*(半|([0-9]{1,2})分?)/);
-  if (minuteMatch) {
+  const quarterMatch = text.match(/点(?:钟)?\s*(一|二|两|三)\s*刻/);
+  const minuteMatch = text.match(/点(?:钟)?\s*(半|([0-9]{1,2})|([零一二三四五六七八九十]{1,3}))\s*分?/);
+  if (quarterMatch) {
+    const quarterMap = { '一': 15, '二': 30, '两': 30, '三': 45 };
+    minute = quarterMap[quarterMatch[1]] || 0;
+  } else if (minuteMatch) {
     if (minuteMatch[1] === '半') minute = 30;
     else if (minuteMatch[2]) minute = parseInt(minuteMatch[2], 10);
+    else if (minuteMatch[3]) minute = chineseToNumber(minuteMatch[3]) || 0;
   } else {
     const colonMatch = text.match(/:(\d{1,2})/);
     if (colonMatch) minute = parseInt(colonMatch[1], 10);
@@ -166,8 +235,11 @@ function parseTimeOfDay(text) {
   if (hour === null) return null;
 
   // 根据 meridiem 调整小时（简单规则）
-  if (meridiem === '下午' || meridiem === '晚上') {
+  if (meridiem === '下午') {
     if (hour < 12) hour += 12;
+  } else if (meridiem === '晚上') {
+    if (hour < 12) hour += 12;
+    else if (hour === 12) hour = 24;  // 晚上十二点 = 24:00（午夜）
   } else if (meridiem === '凌晨') {
     if (hour === 12) hour = 0;
   } else if (meridiem === '中午') {
@@ -191,6 +263,24 @@ function getNextOccurrenceForTime(hour, minute, startDate = new Date()) {
 function parseChineseTimeExpression(text) {
   if (!text || typeof text !== 'string') return null;
   text = text.trim();
+
+  // 完整日期时间字符串（如 "2026-12-01T03:59:00.000Z"）禁止按时刻表达解析：
+  // 否则其中的 "T03:59" 会被下方正则误提取为本地时刻03:59，并滚动到次日，
+  // 导致正确提交的 ISO 时间被偏移（如本应 11:59 执行变成次日 03:59）。
+  // 这类字符串交由调用方按标准 new Date() 解析即可。
+  if (/^\d{4}-\d{1,2}-\d{1,2}([T ]|$)/.test(text)) return null;
+
+  // 纯时长格式 "H:MM:SS"（App 快速选择提交，如 "01:00:00" 表示 1 小时后）：
+  // 按从现在起的延迟解析，而不是当作凌晨 01:00 的时刻
+  const durationMatch = text.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (durationMatch) {
+    const dh = parseInt(durationMatch[1], 10);
+    const dm = parseInt(durationMatch[2], 10);
+    const ds = parseInt(durationMatch[3], 10);
+    if (dh <= 99 && dm <= 59 && ds <= 59) {
+      return { type: 'once', time: new Date(Date.now() + (dh * 3600 + dm * 60 + ds) * 1000).toISOString() };
+    }
+  }
 
   // 每天 ...
   if (/^每天/.test(text)) {
@@ -292,10 +382,10 @@ function getServerIP() {
 const SERVER_IP = process.env.SERVER_IP || getServerIP();
 
 // 内网MQTT服务器配置
-const MQTT_INTERNAL_SERVER = process.env.MQTT_INTERNAL_SERVER || 'mqtt://192.168.1.40:1883';
+const MQTT_INTERNAL_SERVER = process.env.MQTT_INTERNAL_SERVER || 'mqtt://<your-IP>:1883';
 const MQTT_EXTERNAL_WS_SERVER = process.env.MQTT_EXTERNAL_WS_SERVER || `ws://${SERVER_IP}:8083/mqtt`; // EMQX WebSocket端口
-const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://192.168.1.51:11434';
-const WEB_PORT = parseInt(process.env.CONTROL_SERVICE_PORT) || 6002;
+const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://<your-IP>:11434';
+const WEB_PORT = readRequiredPort('CONTROL_SERVICE_PORT');
 const AI_MODEL = process.env.AI_MODEL || 'qwen2.5:1.5b';
 
 // 请求限制配置
@@ -308,16 +398,11 @@ const CTRL_TOPIC_SUFFIX = 'control';  // 控制主题
 const STATE_TOPIC_SUFFIX = 'state';   // 状态主题
 const TEXTSETTING_TOPIC_SUFFIX = 'textsetting';  // 文本设置主题
 const DATASETTING_TOPIC_SUFFIX = 'datasetting';  // 数据设置主题
+const HEARTBEAT_TOPIC_SUFFIX = 'heartbeat';   // 心跳主题（lowPower 设备专用，retain 恒为 false）
+const MODE_TOPIC_SUFFIX = 'mode';             // 模式上报主题（modeCapable 设备 retained 发布 AUTO/MANUAL，设备为模式真值来源）
+const HEARTBEAT_UNIT_TYPE = 'heartbeat';
 
-// MQTT连接选项
-const mqttOptions = {
-  username: process.env.MQTT_USERNAME || 'xx',
-  password: process.env.MQTT_PASSWORD || 'xxxxxxxx',
-  clientId: `iot-control-${Math.random().toString(16).substr(2, 8)}`,
-  clean: true,
-  connectTimeout: 4000,
-  reconnectPeriod: 1000
-};
+// MQTT连接选项（已迁移到 createMqttClient() 延迟初始化）
 
 // 验证配置
 if (!MQTT_INTERNAL_SERVER.startsWith('mqtt://') && !MQTT_INTERNAL_SERVER.startsWith('mqtts://')) {
@@ -345,6 +430,8 @@ const offlineDevices = new Set();
 // 从环境变量读取离线检测配置
 const OFFLINE_TIMEOUT = parseInt(process.env.OFFLINE_TIMEOUT) || 5 * 60 * 1000; // 默认5分钟
 const CHECK_INTERVAL = parseInt(process.env.CHECK_INTERVAL) || 30 * 1000; // 默认30秒
+// 低功耗设备超时倍率（唤醒周期×N），默认3倍
+const LOW_POWER_TIMEOUT_MULTIPLIER = parseInt(process.env.LOW_POWER_TIMEOUT_MULTIPLIER) || 3;
 
 // 获取设备的离线超时时间
 // lowPower设备：3倍唤醒周期（分钟→毫秒），兜底使用OFFLINE_TIMEOUT
@@ -360,30 +447,60 @@ function getOfflineTimeout(unitId) {
         );
         if (wakeupUnit && wakeupUnit.status) {
           const wakeMinutes = parseInt(wakeupUnit.status) || 5;
-          return wakeMinutes * 3 * 60 * 1000;
+          return wakeMinutes * LOW_POWER_TIMEOUT_MULTIPLIER * 60 * 1000;
         }
-        return OFFLINE_TIMEOUT * 3;
+        return OFFLINE_TIMEOUT * LOW_POWER_TIMEOUT_MULTIPLIER;
       }
     }
   }
   return OFFLINE_TIMEOUT;
 }
 
-// 更新设备活跃时间（只对control类型刷新；非control类型跳过）
+// 判断某设备组是否包含 heartbeat 单元（离线判定以此为分流依据，向后兼容过渡）
+function groupHasHeartbeatUnit(groupConfig) {
+  if (!groupConfig || !Array.isArray(groupConfig.units)) return false;
+  return groupConfig.units.some(u => u.type === HEARTBEAT_UNIT_TYPE);
+}
+
+// 判断单元是否已在设备配置中注册（避免缓存共享命名空间下未知主题的无关值）
+function unitIsRegistered(unitId) {
+  for (const [groupName, groupConfig] of Object.entries(cachedDevices)) {
+    if (groupName === 'lastUpdated' || !groupConfig || !Array.isArray(groupConfig.units)) continue;
+    if (groupConfig.units.some(u => u.id === unitId)) return true;
+  }
+  return false;
+}
+
+// 更新设备活跃时间
+// 分流规则（过渡兼容）：
+//   设备组含 heartbeat 单元 → 只认 heartbeat 类型刷新活跃时间（保留重放有过滤，不会干扰）
+//   设备组不含 heartbeat 单元 → 保持 control / state 类型判断（兼容尚未升级心跳的固件）
 function updateDeviceActive(unitId) {
-  let isControl = false;
+  let isTracked = false;
   for (const [groupName, groupConfig] of Object.entries(cachedDevices)) {
     if (groupName === 'lastUpdated' || !groupConfig?.units) continue;
     const unit = groupConfig.units.find(u => u.id === unitId);
     if (unit) {
-      isControl = unit.type === 'control';
+      if (groupHasHeartbeatUnit(groupConfig)) {
+        // 有心跳单元：仅心跳刷新活跃时间
+        isTracked = unit.type === HEARTBEAT_UNIT_TYPE;
+      } else {
+        // 无心跳单元（过渡期）：control / state 类型刷新活跃时间
+        isTracked = unit.type === 'control' || unit.type === 'state';
+      }
       break;
     }
   }
-  if (isControl) {
+  if (isTracked) {
     deviceLastActive[unitId] = Date.now();
     if (offlineDevices.has(unitId)) {
       offlineDevices.delete(unitId);
+      // 清理超时路径写入的 OFFLINE 状态残留：设备恢复在线后 /api/status 的 states
+      // 不应继续暴露 OFFLINE（否则客户端会因残留值持续判定设备组离线）
+      if (cachedStates[unitId] === 'OFFLINE') {
+        delete cachedStates[unitId];
+        console.log(`[STATE] 清理离线残留: ${unitId}`);
+      }
       console.log(`设备恢复在线: ${unitId}`);
     }
   }
@@ -410,90 +527,211 @@ async function checkOfflineDevices() {
 
 // 启动定时检查
 setInterval(checkOfflineDevices, CHECK_INTERVAL);
-console.log(`设备离线检测已启动 - 普通设备超时: ${OFFLINE_TIMEOUT / 1000}秒, lowPower设备: 3倍唤醒周期, 检查间隔: ${CHECK_INTERVAL / 1000}秒`);
+console.log(`设备离线检测已启动 - 普通设备超时: ${OFFLINE_TIMEOUT / 1000}秒, lowPower设备: ${LOW_POWER_TIMEOUT_MULTIPLIER}倍唤醒周期, 检查间隔: ${CHECK_INTERVAL / 1000}秒`);
 
-// 新增：初始化设备活跃时间（只监控control类型）
+// 初始化设备活跃时间（含 heartbeat 单元 → 只监控 heartbeat；不含 → 监控 control/state，过渡兼容）
 async function initDeviceActiveTime() {
   const devices = await dataManager.getDevices();
   for (const [groupName, groupConfig] of Object.entries(devices)) {
     if (groupName === 'lastUpdated') continue;
     
     if (groupConfig && groupConfig.units) {
+      const hasHeartbeat = groupHasHeartbeatUnit(groupConfig);
       for (const unit of groupConfig.units) {
-        // 只监控 control 类型的设备
-        if (unit.type === 'control' && !deviceLastActive[unit.id]) {
+        const isTracked = hasHeartbeat
+          ? unit.type === HEARTBEAT_UNIT_TYPE
+          : (unit.type === 'control' || unit.type === 'state');
+        if (isTracked && !deviceLastActive[unit.id]) {
           deviceLastActive[unit.id] = Date.now();
         }
       }
     }
   }
-  console.log('[离线检测] control类型设备活跃时间初始化完成');
+  console.log('[离线检测] 设备活跃时间初始化完成（心跳优先 / 无心跳回退 control·state）');
 }
 
  initDeviceActiveTime();
 
-// MQTT TCP客户端（内网）
+// MQTT TCP客户端（内网）- 延迟初始化，等待凭据就绪
 let mqttConnected = false;
-const client = mqtt.connect(MQTT_INTERNAL_SERVER, mqttOptions);
+let client = null;
 
-
-
-client.on('connect', () => {
-  console.log('MQTT TCP控制客户端（内网）连接成功');
-  mqttConnected = true;
-  // 订阅control设备的state主题，接收设备上报状态以刷新活跃时间
-  const stateTopic = `${MQTT_TOPIC_PREFIX}/+/${STATE_TOPIC_SUFFIX}`;
-  client.subscribe(stateTopic, { qos: 1 }, (err) => {
-    if (err) console.error(`订阅状态主题失败（控制服务）:`, err);
-    else console.log(`已订阅状态主题（控制服务）: ${stateTopic}`);
+function createMqttClient() {
+  if (client) return client;
+  const cred = auth.getMqttCredentials();
+  client = mqtt.connect(MQTT_INTERNAL_SERVER, {
+    username: cred.username,
+    password: cred.password,
+    clientId: `iot-control-${Math.random().toString(16).substr(2, 8)}`,
+    clean: true,
+    connectTimeout: 4000,
+    reconnectPeriod: 5000
   });
-});
 
-client.on('error', (error) => {
-  console.error('MQTT TCP控制客户端（内网）错误:', error);
-  mqttConnected = false;
-});
+  client.on('connect', () => {
+    console.log('MQTT TCP控制客户端（内网）连接成功');
+    mqttConnected = true;
+    const stateTopic = `${MQTT_TOPIC_PREFIX}/+/${STATE_TOPIC_SUFFIX}`;
+    client.subscribe(stateTopic, { qos: 1 }, (err) => {
+      if (err) console.error(`订阅状态主题失败（控制服务）:`, err);
+      else console.log(`已订阅状态主题（控制服务）: ${stateTopic}`);
+    });
+    // 订阅心跳主题（lowPower 设备离线判定信号源）
+    const heartbeatTopic = `${MQTT_TOPIC_PREFIX}/+/${HEARTBEAT_TOPIC_SUFFIX}`;
+    client.subscribe(heartbeatTopic, { qos: 1 }, (err) => {
+      if (err) console.error(`订阅心跳主题失败（控制服务）:`, err);
+      else console.log(`已订阅心跳主题（控制服务）: ${heartbeatTopic}`);
+    });
+    // 订阅设备模式上报主题（modeCapable 单元的 retained 模式快照，设备为模式真值来源，
+    // retained 重放可自愈"设备实际模式与 devices.json 失步"）
+    const modeTopic = `${MQTT_TOPIC_PREFIX}/+/${MODE_TOPIC_SUFFIX}`;
+    client.subscribe(modeTopic, { qos: 1 }, (err) => {
+      if (err) console.error(`订阅模式主题失败（控制服务）:`, err);
+      else console.log(`已订阅模式主题（控制服务）: ${modeTopic}`);
+    });
+  });
 
-client.on('reconnect', () => {
-  console.log('MQTT TCP控制客户端（内网）正在重连...');
-});
+  client.on('error', (error) => {
+    console.error('MQTT TCP控制客户端（内网）错误:', error);
+    mqttConnected = false;
+  });
 
-client.on('close', () => {
-  console.log('MQTT TCP控制客户端（内网）连接已关闭');
-  mqttConnected = false;
-});
+  client.on('reconnect', () => {
+    console.log('MQTT TCP控制客户端（内网）正在重连...');
+  });
 
-// 接收设备状态，更新活跃时间（控制服务使用，保证/api/status在线状态准确）
-client.on('message', (topic, message) => {
-  const topicParts = topic.split('/');
-  if (topicParts.length === 4 && topicParts[0] + '/' + topicParts[1] === MQTT_TOPIC_PREFIX) {
-    const unitId = topicParts[2];
-    updateDeviceActive(unitId);
-    // 更新缓存的状态值（同步/api/status的cachedStates）
-    const topicType = topicParts[3];
-    if (topicType === STATE_TOPIC_SUFFIX) {
-      let stateValue;
-      try { stateValue = JSON.parse(message.toString()); } catch { stateValue = message.toString(); }
-      cachedStates[unitId] = stateValue;
-      // "控制模式"单元（lowPower设备自报自动/手动）持久化到devices.json，
-      // 保证前端/鸿蒙App初始加载时能获取正确的"恢复自动"按钮启用状态
-      const isModeUnit = Object.values(cachedDevices).some(g =>
-        g && Array.isArray(g.units) && g.units.some(u => u.id === unitId && u.name === '控制模式'));
-      if (isModeUnit) {
-        dataManager.updateDeviceStatus(unitId, String(stateValue)).catch(err => {
-          console.error('持久化控制模式状态失败:', err.message);
-        });
+  client.on('close', () => {
+    console.log('MQTT TCP控制客户端（内网）连接已关闭');
+    mqttConnected = false;
+  });
+
+  client.on('message', (topic, message, packet) => {
+    const topicParts = topic.split('/');
+    if (topicParts.length === 4 && topicParts[0] + '/' + topicParts[1] === MQTT_TOPIC_PREFIX) {
+      const unitId = topicParts[2];
+      const topicType = topicParts[3];
+
+      // 状态主题：无论是否 retained，都解析真实值并写入缓存，供页面/QUERY 即时读取。
+      // retained 虽不能代表设备此刻在线（见下方活跃时间过滤），但它承载的是设备最近一次
+      // 上报的真实状态值（水位 HIGH/LOW、温度数值、ON/OFF 等），应当被缓存。
+      // 仅缓存已在设备配置中注册的单元，避免污染共享命名空间下的未知主题。
+      if (topicType === STATE_TOPIC_SUFFIX && unitIsRegistered(unitId)) {
+        const value = message.toString();
+        if (cachedStates[unitId] !== value) {
+          cachedStates[unitId] = value;
+          console.log(`[STATE] 更新缓存: ${unitId} = ${value}`);
+        }
       }
+
+      // 模式上报主题：设备发布的 retained 模式快照（AUTO/MANUAL），是模式的真值来源。
+      // 必须在下方 retained 过滤之前处理：订阅建立时 broker 重放 retained 快照正是
+      // 自愈失步的依据。仅在值确实变化时写盘（内部带变更检测）。
+      if (topicType === MODE_TOPIC_SUFFIX && unitIsRegistered(unitId)) {
+        const modeValue = message.toString();
+        if (modeValue === 'AUTO' || modeValue === 'MANUAL') {
+          syncModeFromDeviceReport(unitId, modeValue).catch(() => {});
+        }
+      }
+
+      // 过滤所有 retained 消息：retained 是 broker 历史快照重放，不代表设备此刻在线
+      // 一律不刷新活跃时间，从根上杜绝重连重放导致的离线误判（心跳 retain 恒为 false，正常实时消息为非 retained）
+      if (packet && packet.retain) {
+        console.log(`忽略 retained 重放（不刷新活跃时间）: ${topic}`);
+        return;
+      }
+      updateDeviceActive(unitId);
     }
+  });
+
+  return client;
+}
+
+// 等凭据就绪后再创建 MQTT 连接（轮询 auth.getMqttCredentials，避免依赖异步导出）
+// 注意：调用时机在 app.listen 回调中、loadInitialDevices 完成之后——
+// 确保 retained 重放到达时 cachedDevices 已加载，unitIsRegistered 能放行真实值
+function connectMqttWhenReady() {
+  const cred = auth.getMqttCredentials();
+  if (cred && cred.username && cred.password) {
+    createMqttClient();
+  } else {
+    setTimeout(connectMqttWhenReady, 300);
   }
-});
+}
 
 // 验证设备命令
 function validateDeviceCommand(cmd) {
   if (!cmd) return false;
   const upperCmd = cmd.toString().toUpperCase();
   // AUTO供低功耗DeepSleep设备（如AC01）退出手动模式恢复自动温控
-  return ['ON', 'OFF', 'QUERY', 'AUTO'].includes(upperCmd);
+  // MANUAL供手动/自动切换单元（ON/AUTO、AUTO/ON等）进入手动模式、挂起自动流程
+  return ['ON', 'OFF', 'QUERY', 'AUTO', 'MANUAL'].includes(upperCmd);
+}
+
+// ==================== 模式/状态统一落库（devices.json） ====================
+// 所有指令路径（/api/control、/api/control-slot、定时任务执行、AI 自然语言控制、
+// 场景自动化等）都经由 sendMqttControl 下发，在此集中同步，杜绝
+// "设备已切手动、服务端仍记自动"的失步（2026-11-08 小丑鱼缸水泵自动补水失效的根因）。
+// 规则与原 /api/control、/api/control-slot 内联逻辑一致：
+//   - modeCapable 单元：MANUAL/ON/OFF → modeManual=true；AUTO → modeManual=false，
+//     status 取 autoState（AUTO 时）或指令本身（ON/OFF 时）
+//   - 非 modeCapable 单元：仅 ON/OFF 时写 status
+// 带变更检测：值未变化不写盘，避免高频周期任务反复落盘。
+function syncUnitModeAndStatus(cmd, unitId) {
+  const upperCmd = cmd.toString().toUpperCase();
+  if (!['MANUAL', 'AUTO', 'ON', 'OFF'].includes(upperCmd)) return;
+  (async () => {
+    try {
+      const devices = await dataManager.getDevices();
+      let targetUnit = null;
+      for (const group of Object.values(devices)) {
+        if (group && Array.isArray(group.units)) {
+          const found = group.units.find(u => u.id === unitId);
+          if (found) { targetUnit = found; break; }
+        }
+      }
+      if (!targetUnit) return;
+      if (targetUnit.modeCapable === true) {
+        const toManual = upperCmd !== 'AUTO';
+        let newStatus = null;
+        if (upperCmd === 'AUTO') {
+          newStatus = targetUnit.autoState || 'OFF';
+        } else if (upperCmd === 'ON' || upperCmd === 'OFF') {
+          newStatus = upperCmd;
+        }
+        if (!!targetUnit.modeManual === toManual &&
+            (newStatus === null || targetUnit.status === newStatus)) return; // 无变化不写盘
+        await dataManager.updateUnitMode(unitId, toManual, newStatus);
+      } else if (upperCmd === 'ON' || upperCmd === 'OFF') {
+        if (targetUnit.status === upperCmd) return; // 无变化不写盘
+        await dataManager.updateDeviceStatus(unitId, upperCmd);
+      }
+    } catch (e) {
+      console.error(`[MODE] 指令 ${upperCmd} -> ${unitId} 的 devices.json 同步失败:`, e.message);
+    }
+  })();
+}
+
+// 设备模式上报（iot/device/<unitId>/mode，retained）→ 同步 devices.json。
+// 设备是自身模式的唯一真值来源：无论失步如何产生（指令丢失、设备重启恢复 EEPROM、
+// 历史遗留），订阅建立时 broker 重放 retained 快照、或设备模式变化时上报，
+// 服务端都会自动纠正。带变更检测，无变化不写盘。
+async function syncModeFromDeviceReport(unitId, modeValue) {
+  try {
+    const toManual = modeValue === 'MANUAL';
+    const devices = await dataManager.getDevices();
+    for (const group of Object.values(devices)) {
+      if (!group || !Array.isArray(group.units)) continue;
+      const unit = group.units.find(u => u.id === unitId);
+      if (!unit) continue;
+      if (unit.modeCapable !== true) return; // 非 modeCapable 单元不落库
+      if (!!unit.modeManual === toManual) return; // 无变化不写盘
+      await dataManager.updateUnitMode(unitId, toManual, null);
+      console.log(`[MODE] 设备模式上报同步: ${unitId} -> ${modeValue}`);
+      return;
+    }
+  } catch (e) {
+    console.error(`[MODE] 设备模式上报同步失败 (${unitId} -> ${modeValue}):`, e.message);
+  }
 }
 
 // 通过内网TCP/MQTT发送控制指令
@@ -509,6 +747,10 @@ function sendMqttControl(cmd, unitId, retain = false) {
   const message = cmd.toUpperCase();
 
   console.log(`发送MQTT TCP控制指令（内网）到 ${topic}: ${message}${retain ? ' [retained]' : ''}`);
+
+  // 统一落库：所有指令路径（含定时任务执行、AI 控制）都经此函数下发，
+  // 在此集中同步 devices.json 的 modeManual/status，保证多端一致
+  syncUnitModeAndStatus(message, unitId);
 
   client.publish(topic, message, {
     qos: 1,        // 至少一次传递
@@ -586,11 +828,15 @@ async function loadInitialDevices() {
     console.log('正在加载初始设备配置...');
     cachedDevices = await dataManager.getDevices();
     
-    // 构建状态映射
-    cachedStates = {};
+    // 仅补充缓存中缺失的单元，不整体重置：
+    // 已由 MQTT retained 重放/实时上报写入的真实值（如水位 HIGH/LOW）必须保留，
+    // 配置静态 status 仅作初始兜底，避免"变化才上报"的单元被占位值覆盖
     for (const [groupName, config] of Object.entries(cachedDevices)) {
+      if (groupName === 'lastUpdated' || !config?.units) continue;
       for (const unit of config.units) {
-        cachedStates[unit.id] = unit.status;
+        if (cachedStates[unit.id] === undefined) {
+          cachedStates[unit.id] = unit.status;
+        }
       }
     }
     
@@ -598,7 +844,6 @@ async function loadInitialDevices() {
   } catch (error) {
     console.error('加载初始设备配置失败:', error);
     cachedDevices = {};
-    cachedStates = {};
   }
 }
 
@@ -609,8 +854,8 @@ function watchDevicesFile() {
     // 监听目录而非文件
     const dirPath = './';
     fs.watch(dirPath, (eventType, filename) => {
-      // 过滤掉临时文件
-      if (filename === 'devices.json.tmp') return;
+      // 过滤掉临时文件（writeData 使用唯一名字：devices.json.tmp-<pid>-<ts>-<rand>）
+      if (filename && filename.startsWith('devices.json.tmp')) return;
       
       // 处理change和rename事件（原子写入会触发rename事件）
       if ((eventType === 'change' || eventType === 'rename') && filename === 'devices.json') {
@@ -625,12 +870,14 @@ function watchDevicesFile() {
           try {
             cachedDevices = await dataManager.getDevices();
             
-            // 重建状态缓存
-            cachedStates = {};
+            // 仅补充缺失单元，不重置已有缓存：
+            // 保留 MQTT 已捕获的实时/retained 真实值（如水位 HIGH/LOW），配置静态值仅兜底新增单元
             for (const [groupName, config] of Object.entries(cachedDevices)) {
-              if (config.units) {
+              if (config && config.units) {
                 for (const unit of config.units) {
-                  cachedStates[unit.id] = unit.status;
+                  if (cachedStates[unit.id] === undefined) {
+                    cachedStates[unit.id] = unit.status;
+                  }
                 }
               }
             }
@@ -680,20 +927,83 @@ app.use((req, res, next) => {
   next();
 });
 
+// OTA固件升级路由（控制服务端口3002，固件目录: ./OTA/firmware/<设备组ID>/）
+// 注意：必须挂载在 express.static 之前，否则 /ota/.../version、/ota/.../firmware.bin
+// 会被下面的静态文件服务(express.static)作为普通文件抢先返回，OTA 路由与日志均不会触发。
+app.use(require('./OTA/ota-routes'));
+
 // 提供静态文件（dotfiles设为deny，拒绝.env等隐藏文件的访问）
 app.use(express.static(path.join(__dirname, './'), { dotfiles: 'deny' }));
 
-// OTA固件升级路由（控制服务端口6002，固件目录: ./OTA/firmware/<设备组ID>/）
-app.use(require('./OTA/ota-routes'));
-
 // 场景自动化模块：挂载CRUD路由，并在本进程（控制服务）启动自动评估引擎
-// （配置服务6001仅挂载路由；引擎仅在此进程运行，避免双进程重复触发场景动作）
+// （配置服务3001仅挂载路由；引擎仅在此进程运行，避免双进程重复触发场景动作）
 const sceneAutomation = require('./server-auto');
 app.use(sceneAutomation.router);
 sceneAutomation.startEngine();
 
 // 代理设备管理API到配置服务
-function proxyToConfigService(req, res) {
+// 刷新配置服务Token（重新登录；覆盖Token 2小时过期、以及配置服务进程重启导致内存Token全部失效的场景）
+// 重要：Token必须由配置服务(3001)进程签发（存入3001的进程内Map，3001校验时查自己的Map）。
+// 本进程 auth.userLogin 签发的Token只存在于本进程Map，3001无法校验（实测恒为401）。
+function httpLoginToConfigService(username, password) {
+  return new Promise((resolve) => {
+    const bodyData = JSON.stringify({ username, password });
+    const options = {
+      hostname: 'localhost',
+      port: CONFIG_SERVICE_PORT,
+      path: '/api/auth',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(bodyData)
+      }
+    };
+    const req = http.request(options, (res) => {
+      let body = '';
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        try {
+          const result = JSON.parse(body);
+          if (res.statusCode === 200 && result.code === 200 && result.data && result.data.token) {
+            resolve({ ok: true, token: result.data.token });
+          } else {
+            resolve({ ok: false, msg: result.msg || ('HTTP ' + res.statusCode) });
+          }
+        } catch (err) {
+          resolve({ ok: false, msg: '响应解析失败: ' + err.message });
+        }
+      });
+    });
+    req.on('error', (err) => {
+      resolve({ ok: false, msg: err.message });
+    });
+    req.setTimeout(8000, () => {
+      req.destroy(new Error('登录请求超时'));
+    });
+    req.write(bodyData);
+    req.end();
+  });
+}
+
+async function refreshConfigServiceToken() {
+  const cred = auth.getMqttCredentials();
+  if (!cred.username || !cred.password) {
+    console.warn('[代理] 未配置MQTT凭据，无法获取配置服务Token');
+    return false;
+  }
+  const result = await httpLoginToConfigService(cred.username, cred.password);
+  if (result.ok) {
+    configServiceToken = result.token;
+    console.log('[代理] 配置服务Token已刷新（由配置服务签发）');
+    return true;
+  }
+  console.warn(`[代理] 配置服务Token刷新失败: ${result.msg}`);
+  return false;
+}
+
+function proxyToConfigService(req, res, isRetry = false) {
   const contentType = req.headers['content-type'] || 'application/json';
   let bodyData = '';
 
@@ -713,6 +1023,11 @@ function proxyToConfigService(req, res) {
     'Content-Length': Buffer.byteLength(bodyData)
   };
 
+  // proxyToConfigService 函数内，headers 后添加：
+if (configServiceToken) {
+  headers['Authorization'] = 'Bearer ' + configServiceToken;
+}
+
   const options = {
     hostname: 'localhost',
     port: CONFIG_SERVICE_PORT,
@@ -728,7 +1043,15 @@ function proxyToConfigService(req, res) {
     proxyRes.on('data', (chunk) => {
       body += chunk;
     });
-    proxyRes.on('end', () => {
+    proxyRes.on('end', async () => {
+      // 配置服务返回401（服务Token过期或配置服务重启）时，刷新Token并重试一次
+      if (proxyRes.statusCode === 401 && !isRetry) {
+        console.warn('[代理] 配置服务返回401，刷新Token后重试');
+        const refreshed = await refreshConfigServiceToken();
+        if (refreshed) {
+          return proxyToConfigService(req, res, true);
+        }
+      }
       res.statusCode = proxyRes.statusCode || 200;
       for (const [key, value] of Object.entries(proxyRes.headers)) {
         if (key !== 'transfer-encoding') {
@@ -754,6 +1077,10 @@ function proxyToConfigService(req, res) {
   proxyReq.end();
 }
 
+// 排序端点：必须注册在参数路由之前，避免 reorder 被 :groupName / :unitId 吞掉
+app.all('/api/devices/reorder', proxyToConfigService);
+app.all('/api/devices/:groupName/units/reorder', proxyToConfigService);
+
 app.all('/api/devices', proxyToConfigService);
 app.all('/api/devices/:groupName', proxyToConfigService);
 app.all('/api/devices/:groupName/units', proxyToConfigService);
@@ -773,7 +1100,7 @@ app.post('/api/control', async (req, res) => {
     if (!validateDeviceCommand(cmd)) {
       return res.status(400).json({
         code: 400,
-        msg: '无效的命令，只接受 ON、OFF、QUERY 或 AUTO'
+        msg: '无效的命令，只接受 ON、OFF、QUERY、AUTO 或 MANUAL'
       });
     }
 
@@ -792,9 +1119,12 @@ app.post('/api/control', async (req, res) => {
       try {
         const devices = await dataManager.getDevices();
         for (const group of Object.values(devices)) {
-          if (group && Array.isArray(group.units) && group.units.some(u => u.id === unitId)) {
-            retain = !!group.lowPower;
-            break;
+          if (group && Array.isArray(group.units)) {
+            const found = group.units.find(u => u.id === unitId);
+            if (found) {
+              retain = !!group.lowPower;
+              break;
+            }
           }
         }
       } catch (e) {
@@ -803,6 +1133,7 @@ app.post('/api/control', async (req, res) => {
 
       const success = sendMqttControl(cmd, unitId, retain);
       if (success) {
+        // modeManual/status 落库已集中到 sendMqttControl 内的 syncUnitModeAndStatus，此处不再重复
         res.json({ code: 200, msg: `指令 ${cmd.toUpperCase()} 已通过内网TCP下发到 ${unitId} (type: ${unitType}${retain ? ', retained' : ''})` });
       } else {
         res.status(500).json({
@@ -869,7 +1200,11 @@ app.post('/api/control-slot', async (req, res) => {
             deviceId: config.id || groupName,
             category: 'relay', // 假设继电器类别
             unitId: unit.id,
-            unitType: unit.type || 'control' // 默认为control类型
+            unitType: unit.type || 'control', // 默认为control类型
+            // 手动/自动模式字段：modeCapable 单元切换模式时需持久化 modeManual 供多端同步
+            modeCapable: unit.modeCapable === true,
+            autoState: unit.autoState || 'OFF',
+            manualState: unit.manualState || 'OFF'
           };
           break;
         }
@@ -881,6 +1216,14 @@ app.post('/api/control-slot', async (req, res) => {
       return res.status(400).json({ 
         code: 400, 
         msg: `插槽 ${slot} 不存在于设备配置中` 
+      });
+    }
+
+    // 心跳单元是系统内部离线信号源，禁止外部控制/查询
+    if (deviceInfo.unitType === HEARTBEAT_UNIT_TYPE) {
+      return res.status(400).json({
+        code: 400,
+        msg: `心跳单元 ${slot} 不允许控制`
       });
     }
 
@@ -896,7 +1239,8 @@ app.post('/api/control-slot', async (req, res) => {
       }
       const success = sendMqttControl(cmd, deviceInfo.unitId, retain);
       if (success) {
-        await dataManager.updateDeviceStatus(slot, cmd);
+        // modeManual/status 落库已集中到 sendMqttControl 内的 syncUnitModeAndStatus，
+        // 定时任务执行、AI 控制等所有路径统一生效，此处不再重复
         res.json({ code: 200, msg: `指令 ${cmd.toUpperCase()} 已通过内网TCP下发到插槽 ${slot} (type: ${deviceInfo.unitType}${retain ? ', retained' : ''})` });
       } else {
         res.status(500).json({ 
@@ -1115,144 +1459,67 @@ app.get('/api/status', async (req, res) => {
   }
 });
 
+// 端口下发：客户端仅需配置服务器地址+CONTROL_SERVICE_PORT(3002)，
+// 其余端口（CONFIG_SERVICE_PORT/WS_PORT）均由此自动发现，服务端改端口后客户端无需改配置
+function getPortsInfo() {
+  return {
+    configServicePort: CONFIG_SERVICE_PORT,
+    controlServicePort: WEB_PORT,
+    wsPort: WS_PORT
+  };
+}
+
 // 接口：获取设备配置
 app.get('/api/config', async (req, res) => {
   try {
     const devices = await dataManager.getDevices();
+    const ports = getPortsInfo();
     res.json({
       code: 200,
       configs: devices,
-      wsPort: process.env.WS_PORT || 8084,
+      ports: ports,
+      wsPort: ports.wsPort,
       apiBase: '/api'
     });
   } catch (error) {
     console.error('获取设备配置失败:', error);
+    const ports = getPortsInfo();
     res.status(500).json({
       code: 500,
       msg: '获取设备配置失败',
       configs: {},
-      wsPort: process.env.WS_PORT || 8084,
+      ports: ports,
+      wsPort: ports.wsPort,
       apiBase: '/api'
     });
   }
 });
 
 // 获取认证配置接口 - 判断是否需要用户输入凭据，有凭据时自动认证
-app.get('/api/auth/config', (req, res) => {
-  const mqttUsername = process.env.MQTT_USERNAME;
-  const mqttPassword = process.env.MQTT_PASSWORD;
-  
-  // 判断是否配置了凭据（非空且非空白）
-  const hasCredentials = !!(mqttUsername && mqttPassword && mqttUsername.trim() && mqttPassword.trim());
-  
-  if (!hasCredentials) {
-    // 未配置凭据，需要用户输入
-    res.json({
-      code: 200,
-      hasCredentials: false,
-      requireAuth: true,
-      autoAuthSuccess: false,
-      username: null
-    });
-    return;
-  }
-  
-  // 配置了凭据，自动进行认证
-  console.log(`[认证] 使用环境变量凭据自动进行认证...`);
-  
-  const authClient = mqtt.connect(MQTT_INTERNAL_SERVER, {
-    username: mqttUsername,
-    password: mqttPassword,
-    clientId: `auto-auth-${Math.random().toString(16).substr(2, 8)}`,
-    clean: true,
-    connectTimeout: 3000
-  });
-  
-  const timeout = setTimeout(() => {
-    authClient.end();
-    console.log(`[认证] 环境变量凭据认证超时`);
-    res.json({
-      code: 200,
-      hasCredentials: true,
-      requireAuth: true,
-      autoAuthSuccess: false,
-      username: mqttUsername
-    });
-  }, 5000);
-  
-  authClient.on('connect', () => {
-    clearTimeout(timeout);
-    authClient.end();
-    console.log(`[认证] 环境变量凭据认证成功`);
-    res.json({
-      code: 200,
-      hasCredentials: true,
-      requireAuth: false,
-      autoAuthSuccess: true,
-      username: mqttUsername
-    });
-  });
-  
-  authClient.on('error', (error) => {
-    clearTimeout(timeout);
-    authClient.end();
-    console.log(`[认证] 环境变量凭据认证失败: ${error.message}`);
-    res.json({
-      code: 200,
-      hasCredentials: true,
-      requireAuth: true,
-      autoAuthSuccess: false,
-      username: mqttUsername
-    });
-  });
+// 附带下发全部服务端口：客户端仅需配置服务器地址+CONTROL_SERVICE_PORT(3002)，
+// CONFIG_SERVICE_PORT/WS_PORT 端口自动发现（公开路由，早于认证可用）
+app.get('/api/auth/config', async (req, res) => {
+  const result = await auth.getEnvAuthConfig();
+  const ports = getPortsInfo();
+  res.json({ code: 200, ports: ports, wsPort: ports.wsPort, ...result });
 });
 
 // 认证接口 - 通过MQTT服务器验证用户名和密码
-app.post('/api/auth', (req, res) => {
-  try {
-    const { username, password } = req.body;
-    
-    if (!username || !password) {
-      res.status(400).json({ code: 400, msg: '请输入用户名和密码' });
-      return;
-    }
-    
-    console.log(`[认证] 用户 ${username} 尝试通过服务器认证...`);
-    
-    // 创建临时MQTT客户端进行认证测试
-    const authClient = mqtt.connect(MQTT_INTERNAL_SERVER, {
-      username: username,
-      password: password,
-      clientId: `auth-test-${Math.random().toString(16).substr(2, 8)}`,
-      clean: true,
-      connectTimeout: 3000
-    });
-    
-    // 设置超时
-    const timeout = setTimeout(() => {
-    authClient.end();
-    console.log(`[认证] 用户 ${username} 认证超时`);
-    res.status(408).json({ code: 408, msg: '认证超时' });
-  }, 5000);
-  
-  authClient.on('connect', () => {
-    clearTimeout(timeout);
-    authClient.end();
-    console.log(`[认证] 用户 ${username} 认证成功`);
-    res.json({ code: 200, msg: '认证成功' });
-  });
-  
-  authClient.on('error', (error) => {
-    clearTimeout(timeout);
-    authClient.end();
-    console.log(`[认证] 用户 ${username} 认证失败: ${error.message}`);
-    res.status(401).json({ code: 401, msg: '认证失败：用户名或密码错误' });
-  });
-    
-  } catch (error) {
-    console.error('[认证] 认证接口错误:', error);
-    res.status(500).json({ code: 500, msg: '服务器内部错误' });
+app.post('/api/auth', async (req, res) => {
+  const { username, password } = req.body;
+  if (!username || !password) {
+    return res.status(400).json({ code: 400, msg: '请输入用户名和密码' });
   }
+  const result = await auth.userLogin(username, password);
+  res.status(result.code === 200 ? 200 : result.code).json(result);
+});
+
+// AI接口白名单（外部系统调用无需Token），其他/api路由需认证
+const PUBLIC_ROUTES = ['/auth', '/auth/config', '/ai', '/ai-schedule', '/ai-advanced'];
+app.use('/api', (req, res, next) => {
+  console.log('[认证] 请求:', req.method, req.path);
+  if (PUBLIC_ROUTES.includes(req.path)) return next();
+  auth.authMiddleware(req, res, next);
 });
 
 // ========== 定时开关功能 ==========
@@ -1287,13 +1554,16 @@ function restoreTask(taskId, task) {
     if ((task.interval === 86400000 || task.interval === 604800000) && task.time) {
       const point = parseRecurringTimePoint(task.time);
       const targetTime = point ? point.getTime() : new Date(task.time).getTime();
-      delay = targetTime - now;
-      
-      // 如果目标时间已经过去，加上间隔时间
-      if (delay < 0) {
-        const intervalsToAdd = Math.ceil(-delay / task.interval);
-        delay += intervalsToAdd * task.interval;
+      if (!isNaN(targetTime)) {
+        delay = targetTime - now;
+        
+        // 如果目标时间已经过去，加上间隔时间
+        if (delay < 0) {
+          const intervalsToAdd = Math.ceil(-delay / task.interval);
+          delay += intervalsToAdd * task.interval;
+        }
       }
+      // 时间无法解析时保持 delay = interval（下个周期执行），避免 NaN 被当作 0 立即执行
     }
     
     // 如果是周任务并且指定了 weekdays，分别为每个星期几创建独立的定时器（先 timeout 到首次执行，再每周循环）
@@ -1404,8 +1674,9 @@ app.post('/api/schedule', async (req, res) => {
       const now = new Date();
       const localTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
       if (!isNaN(localTime.getTime())) {
-        // ✅ 正确：直接 toISOString()
-        processedTime = new Date(localTime.getTime() + localTime.getTimezoneOffset() * 60000).toISOString();
+        // ✅ 正确：直接 toISOString()（localTime 已是本地时刻对应的绝对时间，
+        // 额外加 getTimezoneOffset() 会造成时区双重偏移）
+        processedTime = localTime.toISOString();
     } else {
         processedTime = time;
       }
@@ -1580,7 +1851,9 @@ app.put('/api/schedule/:taskId', async (req, res) => {
       const now = new Date();
       const localTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
       if (!isNaN(localTime.getTime())) {
-        processedTime = new Date(localTime.getTime() + localTime.getTimezoneOffset() * 60000).toISOString();
+        // ✅ 正确：直接 toISOString()（localTime 已是本地时刻对应的绝对时间，
+        // 额外加 getTimezoneOffset() 会造成时区双重偏移）
+        processedTime = localTime.toISOString();
       } else {
         processedTime = time;
       }
@@ -1615,7 +1888,7 @@ app.put('/api/schedule/:taskId', async (req, res) => {
       task.unitId = unitId;
     }
     
-    // 更新时间或间隔
+      // 更新时间或间隔
     if (interval) {
       // 周期性任务
       const now = Date.now();
@@ -1623,11 +1896,17 @@ app.put('/api/schedule/:taskId', async (req, res) => {
       
       // 如果是日任务或周任务且有指定时间，计算到下次执行的延迟
       if ((interval === 86400000 || interval === 604800000) && processedTime) {
-        const targetTime = new Date(processedTime).getTime();
-        initialDelay = targetTime - now;
-        if (initialDelay < 0) {
-          const intervalsToAdd = Math.ceil(-initialDelay / interval);
-          initialDelay += intervalsToAdd * interval;
+        // 兼容裸"HH:mm"格式；无法解析时按下个周期执行，避免 NaN 被当作 0 立即执行
+        const targetPoint = parseRecurringTimePoint(processedTime);
+        const targetTime = targetPoint ? targetPoint.getTime() : NaN;
+        if (!isNaN(targetTime)) {
+          initialDelay = targetTime - now;
+          if (initialDelay < 0) {
+            const intervalsToAdd = Math.ceil(-initialDelay / interval);
+            initialDelay += intervalsToAdd * interval;
+          }
+        } else {
+          initialDelay = interval;
         }
       }
       
@@ -1848,8 +2127,13 @@ app.post('/api/schedule/recurring', async (req, res) => {
     
     // 如果是日任务或周任务且有指定时间，计算到下次执行的延迟
     if ((interval === 86400000 || interval === 604800000) && time) {
-      const targetTime = new Date(time).getTime();
-      firstRunTime = new Date(time);
+      // 统一走 parseRecurringTimePoint（兼容 ISO 与裸"HH:mm"），杜绝 new Date(裸HH:mm)=NaN 导致立即执行
+      const targetPoint = parseRecurringTimePoint(time);
+      if (!targetPoint) {
+        return res.status(400).json({ code: 400, msg: `无效的时间格式，无法解析执行时间: ${time}` });
+      }
+      const targetTime = targetPoint.getTime();
+      firstRunTime = new Date(targetTime);
       initialDelay = targetTime - now;
       
       // 如果目标时间已经过去，加上间隔时间
@@ -1863,9 +2147,9 @@ app.post('/api/schedule/recurring', async (req, res) => {
     // 统一将本地时间转换为UTC时间保存，避免前端/后端格式不一致
     let storedTime = null;
     if (typeof time === 'string' && time.trim().length > 0) {
-      const parsedTime = new Date(time);
-      if (!isNaN(parsedTime.getTime())) {
-        storedTime = parsedTime.toISOString();
+      const normalizedPoint = parseRecurringTimePoint(time);
+      if (normalizedPoint) {
+        storedTime = normalizedPoint.toISOString();
       } else {
         storedTime = time;
       }
@@ -1924,17 +2208,30 @@ app.post('/api/schedule/recurring', async (req, res) => {
 });
 
 // 基础AI指令解析（使用LangChain Ollama）
+// 解析策略：确定性优先级匹配（见 [AI-RESOLVER-CORE]）优先，LLM 仅作兜底
 async function parseCommand(text) {
   // 输入验证
   if (!text || typeof text !== 'string' || text.trim().length === 0) {
     console.log('AI指令解析失败：输入为空');
-    return { cmd: 'NULL', slot: null, unitType: null };
+    return { cmd: 'NULL', slot: null, unitType: null, targets: [] };
   }
 
   // 限制输入长度
   if (text.length > 200) {
     console.log('AI指令解析失败：输入过长');
-    return { cmd: 'NULL', slot: null, unitType: null };
+    return { cmd: 'NULL', slot: null, unitType: null, targets: [] };
+  }
+
+  // 确定性解析优先：与高级AI、AI定时任务共用同一套优先级匹配规则
+  const { action, targets } = resolveControlTargets(text);
+  if (action !== 'NULL' && targets.length > 0) {
+    console.log(`AI指令确定性解析: ${action} -> ${targets.map(t => t.unitName || t.unitId).join(', ')}`);
+    return {
+      cmd: action,
+      slot: targets[0].unitId,
+      unitType: 'control',
+      targets: targets
+    };
   }
 
   try {
@@ -1961,7 +2258,8 @@ async function parseCommand(text) {
       return {
         cmd: parsed.cmd || 'NULL',
         slot: parsed.slot || null,
-        unitType: parsed.unitType || 'control' // 默认为control类型
+        unitType: parsed.unitType || 'control', // 默认为control类型
+        targets: []
       };
     } catch (e) {
       // 如果不是JSON格式，尝试提取信息
@@ -1974,23 +2272,24 @@ async function parseCommand(text) {
             const unitIndex = i + 1;
             if (response.includes(unitIndex.toString()) || 
                 response.toLowerCase().includes(['first', 'second', 'third', 'fourth', 'fifth'][i])) {
-              return { cmd, slot: config.units[i].id, unitType: config.units[i].type || 'control' };
+              return { cmd, slot: config.units[i].id, unitType: config.units[i].type || 'control', targets: [] };
             }
           }
         }
-        return { cmd, slot: null, unitType: 'control' };
+        return { cmd, slot: null, unitType: 'control', targets: [] };
       } else {
-        return { cmd: 'NULL', slot: null, unitType: null };
+        return { cmd: 'NULL', slot: null, unitType: null, targets: [] };
       }
     }
   } catch (e) {
     console.error('AI调用失败:', e.message);
-    return { cmd: 'NULL', slot: null, unitType: null };
+    return { cmd: 'NULL', slot: null, unitType: null, targets: [] };
   }
 }
 
 /**
  * AI高级指令解析函数
+ * 解析策略：确定性优先级匹配（见 [AI-RESOLVER-CORE]）优先，LLM 仅作兜底
  */
 async function parseAdvancedCommand(text) {
   // 输入验证
@@ -2007,6 +2306,34 @@ async function parseAdvancedCommand(text) {
     }];
   }
 
+  // 1. 确定性解析优先：位置+设备组+单元 > 设备组+单元 > 位置+单元 > 单元 > 位置+设备组 > 设备组 > 位置
+  const { action, targets } = resolveControlTargets(text);
+  if (action !== 'NULL' && targets.length > 0) {
+    console.log(`AI高级指令确定性解析: ${action} -> ${targets.map(t => `${t.groupDisplayName}/${t.unitName || t.unitId}`).join(', ')}`);
+    return targets.map(t => ({
+      action: action,
+      device: t.groupDisplayName,
+      slot: t.unitId,
+      unitType: 'control',
+      location: t.location || null
+    }));
+  }
+
+  // 动作不明确时直接返回错误（LLM 也只能执行打开/关闭）
+  if (action === 'NULL') {
+    const suggestions = await generateSuggestions();
+    return [{ 
+      action: 'NULL', 
+      device: '', 
+      slot: null, 
+      unitType: null,
+      error: '没有这个设备或指令不明确，请重新输入指令',
+      suggestions: suggestions
+    }];
+  }
+
+  // 2. 确定性解析无结果，调用LLM兜底（处理模糊表述，如"空调"匹配"空调一"）
+  const onlyFlag = text.includes('只');
   try {
     // 创建详细的设备信息，用于AI理解
     const deviceInfo = [];
@@ -2026,24 +2353,13 @@ async function parseAdvancedCommand(text) {
     
     const deviceDetails = deviceInfo.join('; ');
     
-    // 检查是否包含"只"字
-    const isOnlyCommand = text.includes('只');
-    
-    let baseInstruction = '\n可执行动作: ["打开", "关闭"]\n';
-    
-    if (isOnlyCommand) {
-      baseInstruction += `\n特别说明：用户指令包含"只"字，表示只控制特定设备单元。请优先匹配设备单元名称，如果匹配到多个，则结合设备组名称和位置信息进行精确匹配，确保只返回一个目标单元。\n`;
-    } else {
-      baseInstruction += '\n注意：如果用户指令涉及多个设备，返回多个对象组成的数组。如果用户指令不明确，返回一个对象，action为NULL。\n';
-    }
-    
     const prompt = `
 你是智能家居控制助手，支持多控制开关设备：
 
 当前系统设备配置:
 ${deviceDetails}
 
-${baseInstruction}
+可执行动作: ["打开", "关闭"]
 用户输入：${text.trim()}
 
 输出格式（JSON数组）：
@@ -2059,11 +2375,8 @@ ${baseInstruction}
 
 重要说明：
 - 严格按照JSON格式输出，不要包含任何解释文字
-- 如果用户指令包含"只"字（如"只关电视"），请只返回一个精确匹配的设备单元
-- 如果用户指令涉及多个设备且不含"只"字，返回多个对象组成的数组
+- 如果用户指令涉及多个设备，返回多个对象组成的数组
 - 如果用户指令不明确，返回一个对象，action为NULL
-- 对于每个设备，需要指定其单元类型（control或state）
-- 如果已知设备位置，请在location字段中注明
     `.trim();
 
     const result = await llm.invoke(prompt);
@@ -2071,709 +2384,408 @@ ${baseInstruction}
     
     console.log(`AI高级解析原始响应: ${response}`);
     
-    // 尝试解析JSON响应
-    try {
-      let parsed = JSON.parse(response);
-      
-      // 确保返回的是数组
-      if (!Array.isArray(parsed)) {
-        parsed = [parsed];
-      }
-      
-      // 验证和标准化结果
-      const validatedResults = parsed.map(item => ({
-        action: item.action || 'NULL',
-        device: item.device || '',
-        slot: item.slot || null,
-        unitType: item.unitType || 'control',
-        location: item.location || null
-      }));
-      
-      console.log(`AI高级解析结果:`, validatedResults);
-      
-      // 根据是否包含"只"字进行不同处理
-      if (isOnlyCommand) {
-        return await processOnlyCommand(text, validatedResults);
-      } else {
-        return await processNormalCommand(text, validatedResults);
-      }
-    } catch (e) {
-      console.error('无法从AI响应中提取有效的JSON，尝试解析普通文本...');
-      // 如果不是JSON格式，使用备用解析逻辑
-      return await fallbackParse(text, isOnlyCommand);
-    }
-  } catch (error) {
-    console.error('AI高级指令解析错误:', error);
-    const suggestions = await generateSuggestions();
-    return [{
-      action: 'NULL',
-      device: '',
-      slot: null,
-      unitType: null,
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  }
-}
-
-
-/**
- * 处理"只"命令的精确匹配逻辑
- */
-async function processOnlyCommand(originalText, aiResults) {
-  console.log(`处理"只"命令：${originalText}`);
-  
-  // 步骤1：提取目标单元名称（移除动作词）
-  let targetName = '';
-  const unitMatch = originalText.match(/只\s*(.*)/);
-  if (unitMatch && unitMatch[1]) {
-    let content = unitMatch[1].trim();
-    // 移除动作词
-    content = content.replace(/^(开|关|打开|关闭)\s*/, '').trim();
-    targetName = content;
-  }
-  
-  console.log(`提取到的目标名称: ${targetName}`);
-  
-  // 如果没有提取到目标名称，返回错误
-  if (!targetName) {
-    const suggestions = await generateSuggestions();
-    return [{ 
-      action: 'NULL', 
-      device: '', 
-      slot: null, 
-      unitType: null, 
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  }
-  
-  // 步骤2：收集所有可能的设备单元
-  let candidates = [];
-  
-  for (const [groupName, config] of Object.entries(cachedDevices)) {
-    for (const unit of config.units) {
-      candidates.push({
-        unitId: unit.id,
-        unitName: unit.name || '',
-        groupName: groupName,
-        groupDisplayName: config.displayName || groupName,
-        location: config.location || '',
-        unitType: unit.type || 'control'
-      });
-    }
-  }
-  
-  // 步骤3：逐步进行匹配
-  let matches = [];
-  const action = extractAction(originalText);
-  
-  // 阶段1：优先匹配设备单元名称
-  matches = candidates.filter(c => 
-    c.unitName && (c.unitName.includes(targetName) || targetName.includes(c.unitName))
-  );
-  
-  console.log(`阶段1 - 单元名称匹配结果: ${matches.length} 个`);
-  
-  if (matches.length === 1) {
-    // 唯一匹配，直接返回
-    const matchResult = matches[0];
-    return [{
-      action: action,
-      device: matchResult.groupDisplayName,
-      slot: matchResult.unitId,
-      unitType: matchResult.unitType
-    }];
-  }
-  
-  // 阶段2：如果匹配多个单元，结合设备组名称匹配
-  if (matches.length > 1 || matches.length === 0) {
-    const searchPool = matches.length > 0 ? matches : candidates;
-    
-    const groupMatches = searchPool.filter(c => 
-      (c.groupName && (c.groupName.includes(targetName) || targetName.includes(c.groupName))) ||
-      (c.groupDisplayName && (c.groupDisplayName.includes(targetName) || targetName.includes(c.groupDisplayName)))
-    );
-    
-    console.log(`阶段2 - 结合设备组匹配结果: ${groupMatches.length} 个`);
-    
-    if (groupMatches.length === 1) {
-      const matchResult = groupMatches[0];
-      return [{
-        action: action,
-        device: matchResult.groupDisplayName,
-        slot: matchResult.unitId,
-        unitType: matchResult.unitType
-      }];
+    let parsed = JSON.parse(response);
+    if (!Array.isArray(parsed)) {
+      parsed = [parsed];
     }
     
-    // 更新matches为更精确的结果
-    if (groupMatches.length > 0) {
-      matches = groupMatches;
-    }
-  }
-  
-  // 阶段3：结合位置信息匹配
-  // 提取位置信息
-  const locationMatch = originalText.match(/(客厅|卧室|厨房|书房|阳台|主卧|次卧|卫生间|浴室|走廊|餐厅)/);
-  const location = locationMatch ? locationMatch[1] : '';
-  
-  if (location && (matches.length > 1 || matches.length === 0)) {
-    const searchPool = matches.length > 0 ? matches : candidates;
-    
-    const locationMatches = searchPool.filter(c => 
-      c.location && (c.location.includes(location) || location.includes(c.location))
-    );
-    
-    console.log(`阶段3 - 结合位置匹配结果: ${locationMatches.length} 个`);
-    
-    if (locationMatches.length === 1) {
-      const matchResult = locationMatches[0];
-      return [{
-        action: action,
-        device: matchResult.groupDisplayName,
-        slot: matchResult.unitId,
-        unitType: matchResult.unitType
-      }];
-    }
-    
-    // 更新matches为更精确的结果
-    if (locationMatches.length > 0) {
-      matches = locationMatches;
-    }
-  }
-  
-  // 阶段4：位置+设备单元或位置+设备组+设备单元的组合匹配
-  if (location && matches.length > 1) {
-    const combinedMatches = matches.filter(c => 
-      (c.location && c.location.includes(location) && c.unitName && c.unitName.includes(targetName)) ||
-      (c.location && c.location.includes(location) && c.groupName && c.groupName.includes(targetName))
-    );
-    
-    console.log(`阶段4 - 位置+设备组合匹配结果: ${combinedMatches.length} 个`);
-    
-    if (combinedMatches.length === 1) {
-      const matchResult = combinedMatches[0];
-      return [{
-        action: action,
-        device: matchResult.groupDisplayName,
-        slot: matchResult.unitId,
-        unitType: matchResult.unitType
-      }];
-    }
-  }
-  
-  // 如果经过所有阶段仍有多个匹配或没有匹配
-  if (matches.length === 0) {
-    const suggestions = await generateSuggestions();
-    return [{ 
-      action: 'NULL', 
-      device: '', 
-      slot: null, 
-      unitType: null, 
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  } else if (matches.length > 1) {
-    const suggestions = await generateSuggestions();
-    return [{ 
-      action: 'NULL', 
-      device: '', 
-      slot: null, 
-      unitType: null, 
-      error: '找到多个匹配的设备，请更明确地指定设备名称或位置',
-      suggestions: suggestions
-    }];
-  }
-  
-  // 默认返回第一个匹配
-  const matchResult = matches[0];
-  return [{
-    action: action,
-    device: matchResult.groupDisplayName,
-    slot: matchResult.unitId,
-    unitType: matchResult.unitType
-  }];
-}
-
-/**
- * 处理普通命令（不含"只"字）
- */
-async function processNormalCommand(originalText, aiResults) {
-  console.log(`处理普通命令：${originalText}`);
-  
-  // 提取动作
-  const action = extractAction(originalText);
-  
-  if (action === 'NULL') {
-    const suggestions = await generateSuggestions();
-    return [{ 
-      action: 'NULL', 
-      device: '', 
-      slot: null, 
-      unitType: null, 
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  }
-  
-  // 检查是否涉及多个设备（通过"和"、"与"、"、"、"，"等分隔符判断）
-  const multiDevicePatterns = ['和', '与', '、', '，', '以及', '还有'];
-  const hasMultipleDevices = multiDevicePatterns.some(pattern => originalText.includes(pattern));
-  
-  console.log(`检测到多设备指令: ${hasMultipleDevices}`);
-  
-  // 如果是多设备指令，分割指令并分别处理
-  if (hasMultipleDevices) {
-    return await processMultiDeviceCommand(originalText, action);
-  }
-  
-  // 单设备处理逻辑（原有逻辑）
-  
-  // 阶段1：先匹配设备组
-  const matchedGroups = [];
-  
-  for (const [groupName, config] of Object.entries(cachedDevices)) {
-    const displayName = config.displayName || groupName;
-    
-    // 检查指令是否包含设备组名称
-    if (originalText.includes(displayName) || originalText.includes(groupName)) {
-      matchedGroups.push({
-        groupName: groupName,
-        displayName: displayName,
-        config: config
-      });
-    }
-  }
-  
-  console.log(`阶段1 - 设备组匹配结果: ${matchedGroups.length} 个`);
-  
-  if (matchedGroups.length === 1) {
-    // 匹配到一个设备组，返回该组下的所有单元
-    const group = matchedGroups[0];
+    // 将LLM返回的提示映射为实际控制单元（同一套优先级与同名冲突规则）
     const results = [];
-    
-    for (const unit of group.config.units) {
-      results.push({
-        action: action,
-        device: group.displayName,
-        slot: unit.id,
-        unitType: unit.type || 'control'
-      });
-    }
-    
-    console.log(`普通命令匹配到设备组，返回所有单元:`, results);
-    return results;
-  } else if (matchedGroups.length > 1) {
-    // 匹配到多个设备组，继续匹配位置
-    const locationMatch = originalText.match(/(客厅|卧室|厨房|书房|阳台|主卧|次卧|卫生间|浴室|走廊|餐厅)/);
-    const location = locationMatch ? locationMatch[1] : '';
-    
-    console.log(`阶段1.1 - 多个设备组，提取位置: ${location}`);
-    
-    if (location) {
-      // 根据位置筛选设备组
-      const filteredGroups = matchedGroups.filter(group => 
-        group.config.location && (group.config.location.includes(location) || location.includes(group.config.location))
-      );
-      
-      console.log(`阶段1.2 - 位置筛选后设备组: ${filteredGroups.length} 个`);
-      
-      if (filteredGroups.length > 0) {
-        const results = [];
-        
-        for (const group of filteredGroups) {
-          for (const unit of group.config.units) {
-            results.push({
-              action: action,
-              device: group.displayName,
-              slot: unit.id,
-              unitType: unit.type || 'control'
-            });
-          }
-        }
-        
-        console.log(`普通命令匹配到多个设备组，位置筛选后返回:`, results);
-        return results;
-      }
-    }
-    
-    // 没有位置信息或位置筛选后没有结果，返回所有匹配的设备组
-    const results = [];
-    
-    for (const group of matchedGroups) {
-      for (const unit of group.config.units) {
-        results.push({
-          action: action,
-          device: group.displayName,
-          slot: unit.id,
-          unitType: unit.type || 'control'
-        });
-      }
-    }
-    
-    console.log(`普通命令匹配到多个设备组，返回所有单元:`, results);
-    return results;
-  }
-  
-  // 阶段2：设备组匹配不上，尝试匹配控制单元
-  const matchedUnits = [];
-  
-  for (const [groupName, config] of Object.entries(cachedDevices)) {
-    for (const unit of config.units) {
-      if (unit.name && originalText.includes(unit.name)) {
-        matchedUnits.push({
-          unitId: unit.id,
-          unitName: unit.name,
-          groupName: groupName,
-          displayName: config.displayName || groupName,
-          location: config.location || '',
-          unitType: unit.type || 'control'
-        });
-      }
-    }
-  }
-  
-  console.log(`阶段2 - 控制单元匹配结果: ${matchedUnits.length} 个`);
-  
-  if (matchedUnits.length === 1) {
-    // 只匹配到一个控制单元，直接返回
-    const unit = matchedUnits[0];
-    
-    return [{
-      action: action,
-      device: unit.displayName,
-      slot: unit.unitId,
-      unitType: unit.unitType
-    }];
-  } else if (matchedUnits.length > 1) {
-    // 匹配到多个控制单元，继续匹配位置
-    const locationMatch = originalText.match(/(客厅|卧室|厨房|书房|阳台|主卧|次卧|卫生间|浴室|走廊|餐厅)/);
-    const location = locationMatch ? locationMatch[1] : '';
-    
-    console.log(`阶段2.1 - 多个控制单元，提取位置: ${location}`);
-    
-    if (location) {
-      // 根据位置筛选控制单元
-      const filteredUnits = matchedUnits.filter(unit => 
-        unit.location && (unit.location.includes(location) || location.includes(unit.location))
-      );
-      
-      console.log(`阶段2.2 - 位置筛选后控制单元: ${filteredUnits.length} 个`);
-      
-      if (filteredUnits.length > 0) {
-        const results = [];
-        
-        for (const unit of filteredUnits) {
+    const processed = new Set();
+    for (const item of parsed) {
+      const itemAction = item.action === '打开' ? 'ON' : (item.action === '关闭' ? 'OFF' : null);
+      if (!itemAction) continue;
+      const hintTargets = resolveFromAiHint(item.device || '', item.slot || null, onlyFlag);
+      for (const t of hintTargets) {
+        const key = itemAction + '|' + t.unitId;
+        if (!processed.has(key)) {
+          processed.add(key);
           results.push({
-            action: action,
-            device: unit.displayName,
-            slot: unit.unitId,
-            unitType: unit.unitType
+            action: itemAction,
+            device: t.groupDisplayName,
+            slot: t.unitId,
+            unitType: 'control',
+            location: t.location || null
           });
         }
-        
-        console.log(`普通命令匹配到多个控制单元，位置筛选后返回:`, results);
-        return results;
       }
     }
-    
-    // 没有位置信息或位置筛选后没有结果，返回所有匹配的控制单元
-    const results = [];
-    
-    for (const unit of matchedUnits) {
-      results.push({
-        action: action,
-        device: unit.displayName,
-        slot: unit.unitId,
-        unitType: unit.unitType
-      });
+    if (results.length > 0) {
+      console.log(`AI高级解析结果(LLM兜底):`, results);
+      return results;
     }
-    
-    console.log(`普通命令匹配到多个控制单元，返回所有单元:`, results);
-    return results;
+  } catch (error) {
+    console.error('AI高级指令LLM兜底解析失败:', error.message);
   }
-  
-  // 阶段3：设备组和控制单元都匹配不上
+
+  // 3. 均未匹配
   const suggestions = await generateSuggestions();
   return [{ 
     action: 'NULL', 
     device: '', 
     slot: null, 
-    unitType: null, 
+    unitType: null,
     error: '没有这个设备或指令不明确，请重新输入指令',
     suggestions: suggestions
   }];
 }
 
-/**
- * 处理多设备指令
- */
-async function processMultiDeviceCommand(originalText, action) {
-  console.log(`处理多设备指令：${originalText}`);
-  
-  // 使用分隔符分割指令
-  const separators = ['和', '与', '、', '，', '以及', '还有'];
-  let parts = [originalText];
-  
-  for (const separator of separators) {
-    const newParts = [];
-    for (const part of parts) {
-      newParts.push(...part.split(separator));
-    }
-    parts = newParts;
-  }
-  
-  // 移除空字符串和动作词，提取设备名称
-  const deviceNames = parts.map(part => {
-    let cleaned = part.trim();
-    // 移除动作词
-    cleaned = cleaned.replace(/^(打开|关闭|开|关)/, '').trim();
-    return cleaned;
-  }).filter(name => name.length > 0);
-  
-  console.log(`提取到的设备名称:`, deviceNames);
-  
-  // 收集所有匹配的设备单元
-  const results = [];
-  const processedUnits = new Set(); // 避免重复处理
-  
-  for (const deviceName of deviceNames) {
-    // 对于每个设备名称，执行单设备匹配逻辑
-    const deviceResults = await matchSingleDevice(deviceName, action);
-    
-    for (const result of deviceResults) {
-      // 避免重复
-      const key = result.device + result.slot;
-      if (!processedUnits.has(key)) {
-        processedUnits.add(key);
-        results.push(result);
-      }
-    }
-  }
-  
-  // 如果没有找到任何设备
-  if (results.length === 0) {
-    const suggestions = await generateSuggestions();
-    return [{ 
-      action: 'NULL', 
-      device: '', 
-      slot: null, 
-      unitType: null, 
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  }
-  
-  console.log(`多设备指令处理结果:`, results);
-  return results;
-}
+
+// ==== [AI-RESOLVER-CORE-START] ====
+// ==================== AI目标解析核心（基础AI/高级AI/AI定时任务共用） ====================
+// 通用原则：精准匹配，优先级次序：
+//   1. 位置+设备组+设备控制单元
+//   2. 设备组+设备控制单元
+//   3. 位置+设备控制单元
+//   4. 设备控制单元（同名单元全部命中，如"打开氧气" -> 所有设备组下名为"氧气"的单元）
+//   5. 位置+设备组
+//   6. 设备组（组内全部control单元，如"打开小丑鱼缸的全部开关" -> 风扇+水泵+氧气+喂食）
+//   7. 位置（该位置下所有设备的control单元）
+// 例外1：设备组与其下属控制单元同名时，设备组优先（如"开电视" -> 电视+机顶盒）
+// 例外2：指令含"只"字时，控制单元优先于同名设备组（如"只开电视" -> 仅"电视"单元）
+// 模糊匹配：组名/单元名支持连续前缀匹配（如"小丑鱼"匹配"小丑鱼缸"、"喂食"匹配"喂食器"），
+//   前缀为已知位置名时跳过（避免"客厅"误匹配"客厅灯"）
 
 /**
- * 匹配单个设备（辅助函数）
+ * 收集所有设备组下的control类型控制单元候选（附带所属组信息）
  */
-async function matchSingleDevice(deviceName, action) {
-  const results = [];
-  
-  // 先匹配设备组
-  let matchedGroups = [];
-  
+function collectControlCandidates() {
+  const candidates = [];
   for (const [groupName, config] of Object.entries(cachedDevices)) {
-    const displayName = config.displayName || groupName;
-    
-    if (deviceName.includes(displayName) || displayName.includes(deviceName)) {
-      matchedGroups.push({
+    if (!config || !Array.isArray(config.units)) continue;
+    for (const unit of config.units) {
+      if (!isControlUnit(unit)) continue;
+      candidates.push({
+        unitId: unit.id,
+        unitName: unit.name || '',
         groupName: groupName,
-        displayName: displayName,
-        config: config
+        groupDisplayName: config.displayName || groupName,
+        location: config.location || ''
       });
     }
   }
-  
-  if (matchedGroups.length > 0) {
-    // 返回所有匹配设备组的单元
-    for (const group of matchedGroups) {
-      for (const unit of group.config.units) {
-        results.push({
-          action: action,
-          device: group.displayName,
-          slot: unit.id,
-          unitType: unit.type || 'control'
-        });
-      }
-    }
-    return results;
-  }
-  
-  // 设备组匹配不上，尝试匹配控制单元
-  for (const [groupName, config] of Object.entries(cachedDevices)) {
-    for (const unit of config.units) {
-      if (unit.name && (deviceName.includes(unit.name) || unit.name.includes(deviceName))) {
-        results.push({
-          action: action,
-          device: config.displayName || groupName,
-          slot: unit.id,
-          unitType: unit.type || 'control'
-        });
-      }
-    }
-  }
-  
-  return results;
+  return candidates;
 }
 
+/**
+ * 已知位置集合（设备配置中的位置 + 常用位置词）
+ */
+function getKnownLocations() {
+  const locations = new Set(['客厅', '卧室', '厨房', '书房', '阳台', '主卧', '次卧', '卫生间', '浴室', '走廊', '餐厅', '保姆间']);
+  for (const config of Object.values(cachedDevices)) {
+    if (config && config.location) locations.add(config.location);
+  }
+  return Array.from(locations);
+}
 
+/**
+ * 提取指令中提及的位置列表
+ */
+function extractMentionedLocations(text) {
+  const mentioned = [];
+  for (const location of getKnownLocations()) {
+    if (location && text.includes(location)) mentioned.push(location);
+  }
+  return mentioned;
+}
 
+/**
+ * 名称模糊匹配：完整名出现在文本中，或名称的连续前缀（≥2字）出现在文本中
+ * 用于容忍用户简写（如"小丑鱼"匹配组"小丑鱼缸"、"喂食"匹配单元"喂食器"、"空调"匹配"空调一"）
+ * 前缀为已知位置名时跳过该前缀（避免"客厅"误匹配单元"客厅灯"）
+ * @param {string} text 指令文本
+ * @param {string} name 组名/单元名
+ * @param {string[]} skipPrefixes 额外跳过的前缀（如单元名匹配时跳过其所属组名的前缀，
+ *   避免"鲤鱼缸灯"凭前缀"鲤鱼缸"在"打开鲤鱼缸的氧气"中被误当作单元提及）
+ * @returns 匹配到的名称长度（0=不匹配）
+ */
+function fuzzyNameMatch(text, name, skipPrefixes) {
+  if (!name) return 0;
+  if (text.includes(name)) return name.length;
+  if (name.length < 2) return 0; // 单字名只做精确匹配
+  const skip = skipPrefixes || [];
+  const knownLocs = getKnownLocations();
+  for (let len = name.length - 1; len >= 2; len--) {
+    const prefix = name.slice(0, len);
+    if (skip.includes(prefix)) continue;
+    if (knownLocs.includes(prefix)) continue;
+    if (text.includes(prefix)) return len;
+  }
+  return 0;
+}
+
+/**
+ * 去除指代"组内全部单元"的量词（如"全部开关"、"所有设备"）及所有格"的"，
+ * 避免"打开小丑鱼缸的全部开关"中的"开关"被误当作控制单元名匹配
+ */
+function stripGroupQuantifiers(text) {
+  return text
+    .replace(/(全部|所有|全都)(的)?(开关|设备|单元)?/g, '')
+    .replace(/的(开关|电源|按钮)$/, '')
+    .replace(/的/g, '')
+    .trim();
+}
+
+/**
+ * 按统一优先级解析目标控制单元（纯匹配，不含动作提取与多设备拆分）
+ * @param {string} rawText 指令文本
+ * @param {boolean} onlyFlag 指令是否含"只"字（例外2开关）
+ * @returns {Array<{unitId, unitName, groupName, groupDisplayName, location}>}
+ */
+function resolveTargetsCore(rawText, onlyFlag) {
+  const text = stripGroupQuantifiers(rawText || '');
+  if (!text) return [];
+
+  const candidates = collectControlCandidates();
+  if (candidates.length === 0) return [];
+
+  const mentionedLocations = extractMentionedLocations(text);
+
+  // 所有组名集合（displayName+groupName），用于判断前缀是否歧义
+  const allGroupNames = [];
+  for (const c of candidates) {
+    for (const name of [c.groupDisplayName, c.groupName]) {
+      if (name && !allGroupNames.includes(name)) allGroupNames.push(name);
+    }
+  }
+  // 前缀若同时是其他组名的前缀则视为歧义（如"鲤鱼"同是"鲤鱼缸"和"鲤鱼喂食"的前缀，
+  // "关鲤鱼缸"不能凭"鲤鱼"前缀把"鲤鱼喂食"也算作被提及）
+  const isAmbiguousGroupPrefix = (prefix, ownNames) => {
+    for (const name of allGroupNames) {
+      if (ownNames.includes(name)) continue;
+      if (name.startsWith(prefix)) return true;
+    }
+    return false;
+  };
+  // 组名匹配：完整名精确匹配；前缀模糊须唯一指向本组且非位置词
+  const isGroupMentioned = (c) => {
+    const own = [c.groupDisplayName, c.groupName].filter(Boolean);
+    const knownLocs = getKnownLocations();
+    for (const name of own) {
+      if (text.includes(name)) return true;
+      if (!name || name.length < 2) continue;
+      for (let len = name.length - 1; len >= 2; len--) {
+        const prefix = name.slice(0, len);
+        if (knownLocs.includes(prefix)) continue;
+        if (isAmbiguousGroupPrefix(prefix, own)) continue;
+        if (text.includes(prefix)) return true;
+      }
+    }
+    return false;
+  };
+  // 单元名前缀若与所属组名（或其前缀）重叠则跳过（如"鲤鱼缸灯"不能凭"鲤鱼缸"前缀算作单元提及）
+  const groupPrefixes = (c) => {
+    const prefixes = [];
+    for (const name of [c.groupDisplayName, c.groupName]) {
+      if (!name) continue;
+      for (let len = name.length; len >= 2; len--) prefixes.push(name.slice(0, len));
+    }
+    return prefixes;
+  };
+  const isUnitMentioned = (c) => fuzzyNameMatch(text, c.unitName, groupPrefixes(c)) > 0;
+  const isLocationMentioned = (c) => !!c.location && mentionedLocations.includes(c.location);
+  // 例外1/2判定：控制单元与其所属设备组同名（同名冲突）
+  const isNameCollision = (c) => c.unitName === c.groupDisplayName || c.unitName === c.groupName;
+  // 同名冲突且指令不含"只"：该单元不参与1~4级匹配，交由设备组级别（5/6级）整组展开
+  const unitEligible = (c) => onlyFlag || !isNameCollision(c);
+
+  const dedupe = (arr) => {
+    const seen = new Set();
+    return arr.filter(c => {
+      if (seen.has(c.unitId)) return false;
+      seen.add(c.unitId);
+      return true;
+    });
+  };
+
+  // 1. 位置+设备组+设备控制单元
+  let matches = candidates.filter(c => unitEligible(c) && isLocationMentioned(c) && isGroupMentioned(c) && isUnitMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 2. 设备组+设备控制单元
+  matches = candidates.filter(c => unitEligible(c) && isGroupMentioned(c) && isUnitMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 3. 位置+设备控制单元
+  matches = candidates.filter(c => unitEligible(c) && isLocationMentioned(c) && isUnitMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 3.5 同名冲突组展开（例外1）：组名被提及（含前缀模糊）的冲突组整组展开，
+  //     先于裸单元名级别，避免其他组的同名单元抢先命中
+  //     （如"打开鲤鱼喂食"应展开"鲤鱼喂食"组，而不是命中珊瑚缸/小丑鱼缸下名为"喂食"的单元）
+  if (!onlyFlag) {
+    const collisionGroupNames = new Set();
+    for (const c of candidates) {
+      if (isNameCollision(c) && isGroupMentioned(c)) collisionGroupNames.add(c.groupName);
+    }
+    if (collisionGroupNames.size > 0) {
+      matches = candidates.filter(c => collisionGroupNames.has(c.groupName));
+      if (matches.length > 0) return dedupe(matches);
+    }
+  }
+
+  // 4. 设备控制单元（所有同名单元）
+  matches = candidates.filter(c => unitEligible(c) && isUnitMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 5. 位置+设备组
+  matches = candidates.filter(c => isLocationMentioned(c) && isGroupMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 6. 设备组（组内全部control单元）
+  matches = candidates.filter(c => isGroupMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  // 7. 位置（该位置下所有设备的control单元）
+  matches = candidates.filter(c => isLocationMentioned(c));
+  if (matches.length > 0) return dedupe(matches);
+
+  return [];
+}
+
+/**
+ * 多设备指令拆分（按"和"、"与"、"、"等分隔符）
+ */
+function splitMultiDeviceText(text) {
+  const separators = ['和', '与', '、', '，', '以及', '还有'];
+  let parts = [text];
+  for (const separator of separators) {
+    const nextParts = [];
+    for (const part of parts) nextParts.push(...part.split(separator));
+    parts = nextParts;
+  }
+  return parts.map(p => p.trim()).filter(p => p.length > 0);
+}
+
+/**
+ * 指令解析入口：提取动作 + 多设备拆分 + 逐段按统一优先级解析 + 去重
+ * @returns {{action: 'ON'|'OFF'|'NULL', targets: Array<{unitId, unitName, groupName, groupDisplayName, location}>}}
+ */
+function resolveControlTargets(text) {
+  const action = extractAction(text);
+  if (action === 'NULL') return { action: 'NULL', targets: [] };
+
+  const onlyFlag = typeof text === 'string' && text.includes('只');
+  const parts = splitMultiDeviceText(text);
+
+  const targets = [];
+  const seen = new Set();
+  for (const part of parts) {
+    for (const target of resolveTargetsCore(part, onlyFlag)) {
+      if (!seen.has(target.unitId)) {
+        seen.add(target.unitId);
+        targets.push(target);
+      }
+    }
+  }
+  return { action, targets };
+}
+
+/**
+ * 剥离定时指令中的时间表达，避免时间词干扰设备匹配
+ */
+function stripScheduleWords(text) {
+  return normalizeFullWidthChars(text || '')
+    .replace(/(凌晨|早上|早晨|上午|中午|下午|晚上|晚间|深夜)/g, '')
+    .replace(/(每天|天天|每周[一二三四五六日]|每月|每年|工作日|周末)/g, '')
+    .replace(/\d{1,2}:\d{2}/g, '')
+    .replace(/\d{1,2}\s*点(半)?/g, '')
+    .replace(/[零一二三四五六七八九十]+点(半)?/g, '')
+    .replace(/[零一二三四五六七八九十]+\s*分(钟)?/g, '')
+    .replace(/\d{1,2}\s*分(钟)?/g, '')
+    .replace(/\d+/g, '')
+    .replace(/(定时|提醒|预约)/g, '')
+    .trim();
+}
+
+/**
+ * 将LLM返回的设备/单元提示映射为实际控制单元目标（确定性解析无结果时兜底）
+ * @param {string} device LLM返回的设备显示名/组名
+ * @param {string|null} slot LLM返回的单元ID或单元名
+ * @param {boolean} onlyFlag 原始指令是否含"只"字
+ */
+function resolveFromAiHint(device, slot, onlyFlag) {
+  // 1. LLM直接返回有效单元ID
+  if (slot && isValidSlotId(slot)) {
+    for (const [groupName, config] of Object.entries(cachedDevices)) {
+      if (!config || !Array.isArray(config.units)) continue;
+      const unit = config.units.find(u => u.id === slot);
+      if (unit) {
+        return [{
+          unitId: unit.id,
+          unitName: unit.name || '',
+          groupName: groupName,
+          groupDisplayName: config.displayName || groupName,
+          location: config.location || ''
+        }];
+      }
+    }
+  }
+
+  // 2. 以"设备名 单元名"构造合成文本，走同一套优先级解析（同名冲突规则同样生效）
+  const slotName = (slot && !isValidSlotId(slot)) ? String(slot) : '';
+  const synthetic = [device || '', slotName].filter(Boolean).join(' ').trim();
+  if (synthetic) {
+    const targets = resolveTargetsCore(synthetic, onlyFlag);
+    if (targets.length > 0) return targets;
+  }
+
+  // 3. 设备名精确/模糊匹配设备组 -> 组内全部control单元（如"空调"匹配"空调一"）
+  if (device) {
+    for (const [groupName, config] of Object.entries(cachedDevices)) {
+      if (!config || !Array.isArray(config.units)) continue;
+      const displayName = config.displayName || groupName;
+      const exactMatch = displayName === device || groupName === device;
+      const fuzzyMatch = displayName.length > 1 && device.length > 1 &&
+        (displayName.includes(device) || device.includes(displayName));
+      if (exactMatch || fuzzyMatch) {
+        return config.units.filter(isControlUnit).map(unit => ({
+          unitId: unit.id,
+          unitName: unit.name || '',
+          groupName: groupName,
+          groupDisplayName: displayName,
+          location: config.location || ''
+        }));
+      }
+    }
+
+    // 4. 设备名匹配控制单元名 -> 所有同名单元
+    const unitMatches = [];
+    for (const [groupName, config] of Object.entries(cachedDevices)) {
+      if (!config || !Array.isArray(config.units)) continue;
+      for (const unit of config.units) {
+        if (isControlUnit(unit) && unit.name &&
+          (unit.name === device || unit.name.includes(device) || device.includes(unit.name))) {
+          unitMatches.push({
+            unitId: unit.id,
+            unitName: unit.name,
+            groupName: groupName,
+            groupDisplayName: config.displayName || groupName,
+            location: config.location || ''
+          });
+        }
+      }
+    }
+    if (unitMatches.length > 0) return unitMatches;
+  }
+
+  return [];
+}
+// ==== [AI-RESOLVER-CORE-END] ====
 
 /**
  * 从文本中提取动作（打开/关闭）
+ * "开关"一词同时含"开"和"关"（如"关鲤鱼缸全部开关"），先剥离再判断，
+ * 避免动作被"开关"里的"开"字误判为ON
  */
 function extractAction(text) {
-  if (text.includes('打开') || text.includes('开')) {
+  const cleaned = String(text || '').replace(/开关/g, '');
+  if (cleaned.includes('打开') || cleaned.includes('开')) {
     return 'ON';
-  } else if (text.includes('关闭') || text.includes('关')) {
+  } else if (cleaned.includes('关闭') || cleaned.includes('关')) {
     return 'OFF';
   }
   return 'NULL';
-}
-
-
-/**
- * 备用解析逻辑（当JSON解析失败时使用）
- */
-async function fallbackParse(text, isOnlyCommand) {
-  console.log(`备用解析，是否"只"命令: ${isOnlyCommand}`);
-  
-  // 如果是"只"命令，使用专门的处理逻辑
-  if (isOnlyCommand) {
-    return await processOnlyCommand(text, []);
-  }
-  
-  // 非"只"命令的备用解析
-  // 阶段1：先匹配设备组
-  const results = [];
-  const actionMatch = extractActionFromText(text);
-  
-  if (actionMatch) {
-    const normalizedAction = actionMatch === '打开' ? 'ON' : 'OFF';
-    
-    // 阶段1：先匹配设备组名称
-    let matchedGroups = [];
-    
-    for (const [groupName, config] of Object.entries(cachedDevices)) {
-      if (text.includes(config.displayName) || text.includes(groupName)) {
-        matchedGroups.push(config);
-      }
-    }
-    
-    // 阶段2：如果匹配到多个设备组或没有匹配，尝试匹配单元名称
-    if (matchedGroups.length === 0) {
-      // 没有匹配到设备组，尝试匹配单元名称
-      for (const [groupName, config] of Object.entries(cachedDevices)) {
-        for (const unit of config.units) {
-          if (unit.name && text.includes(unit.name)) {
-            results.push({
-              action: normalizedAction,
-              device: config.displayName || groupName,
-              slot: unit.id,
-              unitType: unit.type || 'control'
-            });
-          }
-        }
-      }
-    } else if (matchedGroups.length === 1) {
-      // 匹配到一个设备组，返回该组的所有单元
-      const config = matchedGroups[0];
-      for (const unit of config.units) {
-        results.push({
-          action: normalizedAction,
-          device: config.displayName || config.name,
-          slot: unit.id,
-          unitType: unit.type || 'control'
-        });
-      }
-    } else {
-      // 匹配到多个设备组，尝试结合位置信息
-      const locationMatch = text.match(/(客厅|卧室|厨房|书房|阳台|主卧|次卧|卫生间|浴室|走廊|餐厅)/);
-      const location = locationMatch ? locationMatch[1] : '';
-      
-      if (location) {
-        // 根据位置筛选设备组
-        const filteredGroups = matchedGroups.filter(config => 
-          config.location && (config.location.includes(location) || location.includes(config.location))
-        );
-        
-        if (filteredGroups.length > 0) {
-          for (const config of filteredGroups) {
-            for (const unit of config.units) {
-              results.push({
-                action: normalizedAction,
-                device: config.displayName || config.name,
-                slot: unit.id,
-                unitType: unit.type || 'control'
-              });
-            }
-          }
-        } else {
-          // 位置筛选后没有结果，返回所有匹配的设备组
-          for (const config of matchedGroups) {
-            for (const unit of config.units) {
-              results.push({
-                action: normalizedAction,
-                device: config.displayName || config.name,
-                slot: unit.id,
-                unitType: unit.type || 'control'
-              });
-            }
-          }
-        }
-      } else {
-        // 没有位置信息，返回所有匹配的设备组
-        for (const config of matchedGroups) {
-          for (const unit of config.units) {
-            results.push({
-              action: normalizedAction,
-              device: config.displayName || config.name,
-              slot: unit.id,
-              unitType: unit.type || 'control'
-            });
-          }
-        }
-      }
-    }
-  }
-  
-  // 如果没有找到匹配结果
-  if (results.length === 0) {
-    const suggestions = await generateSuggestions();
-    return [{
-      action: 'NULL',
-      device: '',
-      slot: null,
-      unitType: 'control',
-      error: '没有这个设备或指令不明确，请重新输入指令',
-      suggestions: suggestions
-    }];
-  }
-  
-  console.log(`备用解析结果:`, results);
-  return results;
-}
-
-/**
- * 从文本中提取动作（打开/关闭）- 备用函数
- */
-function extractActionFromText(text) {
-  if (text.includes('打开')) {
-    return '打开';
-  } else if (text.includes('关闭')) {
-    return '关闭';
-  } else if (text.includes('开')) {
-    return '打开';
-  } else if (text.includes('关')) {
-    return '关闭';
-  }
-  return null;
 }
 
 
@@ -3026,9 +3038,9 @@ async function processAiResult(parsed, originalText = '') {
               const match = originalText.match(/只[\s\u4e00-\u9fa5]*([\u4e00-\u9fa5]+)/);
               if (match && match[1]) {
                 const keyword = match[1];
-                // 只匹配名称中包含关键词的单元
+                // 只匹配名称中包含关键词的control类型单元
                 for (const unit of config.units) {
-                  if (unit.name && unit.name.includes(keyword)) {
+                  if (isControlUnit(unit) && unit.name && unit.name.includes(keyword)) {
                     matchedUnits.push({
                       deviceType: groupName,
                       deviceId: config.id || groupName,
@@ -3041,16 +3053,18 @@ async function processAiResult(parsed, originalText = '') {
                 }
               }
             } else {
-              // 否则控制整个设备组的所有单元
+              // 否则控制整个设备组的所有control类型单元
               for (const unit of config.units) {
-                matchedUnits.push({
-                  deviceType: groupName,
-                  deviceId: config.id || groupName,
-                  category: 'relay',
-                  unitId: unit.id,
-                  unitType: unit.type || 'control',
-                  unitName: unit.name
-                });
+                if (isControlUnit(unit)) {
+                  matchedUnits.push({
+                    deviceType: groupName,
+                    deviceId: config.id || groupName,
+                    category: 'relay',
+                    unitId: unit.id,
+                    unitType: unit.type || 'control',
+                    unitName: unit.name
+                  });
+                }
               }
             }
             
@@ -3146,7 +3160,31 @@ app.post('/api/ai', async (req, res) => {
     console.log(`用户输入（原始指令）: ${text}`);
     console.log(`-----------------------------------------------------`);
 
-    const { cmd, slot, unitType } = await parseCommand(text);
+    const { cmd, slot, unitType, targets } = await parseCommand(text);
+
+    // 确定性解析命中多个目标单元时（如"打开氧气"命中多个同名单元），批量执行
+    if ((cmd === 'ON' || cmd === 'OFF') && Array.isArray(targets) && targets.length > 1) {
+      const batchResults = [];
+      for (const target of targets) {
+        const success = sendMqttControl(cmd, target.unitId);
+        if (success) {
+          await dataManager.updateDeviceStatus(target.unitId, cmd);
+        }
+        batchResults.push({ slot: target.unitId, unitName: target.unitName || target.unitId, success });
+      }
+      const okResults = batchResults.filter(r => r.success);
+      if (okResults.length > 0) {
+        return res.json({
+          code: 200,
+          cmd,
+          slot: okResults[0].slot,
+          unitType: 'control',
+          msg: `AI解析：通过内网TCP执行${cmd}成功，共 ${okResults.length}/${batchResults.length} 个目标：${okResults.map(r => r.unitName).join('、')}`
+        });
+      }
+      return res.status(500).json({ code: 500, cmd: 'NULL', slot: null, unitType: 'control', msg: 'MQTT TCP连接失败，指令未发送' });
+    }
+
     if (cmd === 'ON' || cmd === 'OFF') {
       // 通过TCP/MQTT发送控制指令
       if (slot) {
@@ -3216,6 +3254,28 @@ app.post('/api/ai', async (req, res) => {
     });
   }
 });
+
+/**
+ * 从用户原始输入重新解析绝对时间，验证并修正AI返回的时间
+ * （AI可能转换错误，如 "十九点二十五分" 被返回为 21:25）
+ */
+function correctScheduleTimeFromInput(validated, text) {
+  const userTod = parseTimeOfDay(text);
+  if (!userTod || userTod.hour > 24 || userTod.minute > 59) {
+    return;
+  }
+  const aiTimeMatch = validated.time.match(/^(\d{1,2}):(\d{2})$/);
+  if (!aiTimeMatch || validated.recurring === 'interval') {
+    return;
+  }
+  const aiHour = parseInt(aiTimeMatch[1], 10);
+  const aiMinute = parseInt(aiTimeMatch[2], 10);
+  if (aiHour !== userTod.hour || aiMinute !== userTod.minute) {
+    const corrected = `${String(userTod.hour).padStart(2, '0')}:${String(userTod.minute).padStart(2, '0')}`;
+    console.log(`[定时验证] AI时间与用户输入不符，已修正: AI返回 ${validated.time} -> 用户输入 ${corrected}`);
+    validated.time = corrected;
+  }
+}
 
 /**
  * AI定时指令解析函数
@@ -3329,7 +3389,7 @@ ${deviceDetails}
         device: parsed.device || '',
         slot: parsed.slot || null,
         unitType: parsed.unitType || 'control',
-        time: parsed.time || '',
+        time: parsed.time ? String(parsed.time).trim() : '',
         recurring: parsed.recurring || 'once',
         weekday: parsed.weekday || null,
         location: parsed.location || null,
@@ -3353,6 +3413,9 @@ ${deviceDetails}
         console.log('[定时验证] 检测到"每/每隔"关键字，将recurring修正为interval');
         validated.recurring = 'interval';
       }
+
+      // 验证：从用户原始输入重新解析绝对时间，修正AI时间转换错误
+      correctScheduleTimeFromInput(validated, text);
 
       console.log(`[定时验证] 最终结果: recurring=${validated.recurring}, time=${validated.time}`);
 
@@ -3393,19 +3456,73 @@ function isValidSlotId(slot) {
  * 通过设备名和单元名查找单元ID
  */
 function findSlotByName(unitName, deviceName) {
+  let fuzzyConfig = null;
   for (const [groupName, config] of Object.entries(cachedDevices)) {
     const displayName = config.displayName || groupName;
     
-    // 检查设备名是否匹配
+    // 检查设备名是否精确匹配
     if (!deviceName || displayName === deviceName || groupName === deviceName) {
-      for (const unit of config.units) {
-        if (unit.name === unitName || unit.id.includes(unitName)) {
-          return unit.id;
-        }
+      const slot = findUnitInConfig(config, unitName);
+      if (slot) {
+        return slot;
       }
+    } else if (!fuzzyConfig && deviceName && displayName &&
+      (deviceName.includes(displayName) || displayName.includes(deviceName))) {
+      // 模糊匹配设备名（如 "电视机" 匹配 "电视"），精确匹配优先
+      fuzzyConfig = config;
     }
   }
+  if (fuzzyConfig) {
+    return findUnitInConfig(fuzzyConfig, unitName);
+  }
   return null;
+}
+
+function findUnitInConfig(config, unitName) {
+  // 按单元名/单元ID匹配（unitName 过短时跳过ID包含匹配，避免误命中）
+  if (unitName) {
+    for (const unit of config.units) {
+      if (unit.name === unitName || (unitName.length >= 3 && unit.id.includes(unitName))) {
+        return unit.id;
+      }
+    }
+    return null;
+  }
+  // 未指定单元名时，回退到第一个control类型单元
+  const controlUnits = config.units.filter(isControlUnit);
+  return controlUnits.length > 0 ? controlUnits[0].id : null;
+}
+
+/**
+ * 判断是否为control类型控制单元
+ */
+function isControlUnit(unit) {
+  return unit.type === 'control' || unit.type === undefined;
+}
+
+/**
+ * 解析AI定时指令的目标控制单元列表（与即时指令共用同一套优先级规则，见 [AI-RESOLVER-CORE]）：
+ * 优先级：位置+设备组+单元 > 设备组+单元 > 位置+单元 > 单元 > 位置+设备组 > 设备组 > 位置
+ * 例外1：设备组与下属控制单元同名且指令不含"只" -> 设备组优先（整组展开）
+ * 例外2：指令含"只" -> 控制单元优先于同名设备组
+ */
+function resolveScheduleTargets(text, parsed) {
+  const onlyFlag = typeof text === 'string' && text.includes('只');
+
+  // 1. 确定性解析：剥离时间表达后，按统一优先级匹配
+  const cleanedText = stripScheduleWords(text);
+  const targets = resolveTargetsCore(cleanedText, onlyFlag);
+  if (targets.length > 0) {
+    return targets.map(t => ({ slot: t.unitId, device: t.groupDisplayName, unitName: t.unitName }));
+  }
+
+  // 2. 确定性解析无结果：用LLM返回的 device/slot 提示兜底（同一套冲突规则）
+  const hintTargets = resolveFromAiHint(parsed.device || '', parsed.slot || null, onlyFlag);
+  if (hintTargets.length > 0) {
+    return hintTargets.map(t => ({ slot: t.unitId, device: t.groupDisplayName, unitName: t.unitName }));
+  }
+
+  return [];
 }
 
 /**
@@ -3453,7 +3570,15 @@ function fallbackParseSchedule(text) {
   
   // 提取时间
   let timeStr = '';
-  
+
+  // 首先检查时长格式 + 后（App 快速选择，如 "01:00:00后" 表示 1 小时后）
+  const durationAfterMatch = text.match(/(\d{1,2}):(\d{2}):(\d{2})\s*后/);
+  if (durationAfterMatch) {
+    timeStr = `${durationAfterMatch[1]}:${durationAfterMatch[2]}:${durationAfterMatch[3]}`;
+    recurring = 'once';
+    console.log(`检测到时长格式: ${timeStr}, recurring: ${recurring}`);
+  }
+
   // 首先检查相对时间格式（如 "5分钟后"、"1小时后"、"30秒后"）
   const relativeTimeMatch = text.match(/(\d+)\s*(分钟|分|小时|时|秒)\s*后/);
   if (relativeTimeMatch) {
@@ -3482,9 +3607,9 @@ function fallbackParseSchedule(text) {
     // 4. 上午10点、早晨8点
     
     const timePatterns = [
-      /(早上|早晨|上午|下午|晚上)?\s*(\d{1,2})(?::(\d{2}))?\s*点(半)?/,
+      /(早上|早晨|上午|下午|晚上)?\s*(\d{1,2})(?::(\d{2}))?\s*点\s*(半|(\d{1,2})\s*分?)?/,
       /(早上|早晨|上午|下午|晚上)?\s*(\d{1,2}):(\d{2})/,
-      /([零一二三四五六七八九十]+)点(半)?/
+      /(早上|早晨|上午|下午|晚上)?\s*([零一二三四五六七八九十]+)\s*点\s*(半|([零一二三四五六七八九十]+)\s*分?)?/
     ];
     
     for (const pattern of timePatterns) {
@@ -3495,14 +3620,20 @@ function fallbackParseSchedule(text) {
         
         if (pattern === timePatterns[2]) {
           // 中文数字模式
-          hourStr = match[1];
-          isHalf = match[2] === '半';
-          period = null;
+          period = match[1];
+          hourStr = match[2];
+          isHalf = match[3] === '半';
+          if (!isHalf && match[4] !== undefined) {
+            minuteStr = match[4];
+          }
         } else {
           period = match[1];
           hourStr = match[2];
           minuteStr = match[3];
           isHalf = match[4] === '半';
+          if (minuteStr === undefined && match[5] !== undefined) {
+            minuteStr = match[5];
+          }
         }
         
         // 解析小时
@@ -3512,8 +3643,14 @@ function fallbackParseSchedule(text) {
           hour = chineseToNumber(hourStr);
         }
         
-        // 解析分钟
-        let minute = parseInt(minuteStr) || (isHalf ? 30 : 0);
+        // 解析分钟（支持阿拉伯数字与中文数字，如 "25"、"二十五"）
+        let minute = parseInt(minuteStr) || 0;
+        if (!minute && minuteStr) {
+          minute = chineseToNumber(minuteStr) || 0;
+        }
+        if (!minute && isHalf) {
+          minute = 30;
+        }
         
         // 根据时段调整小时
         if (period === '晚上' && hour < 12) hour += 12;
@@ -3545,8 +3682,10 @@ function fallbackParseSchedule(text) {
   remaining = remaining.replace(/(早上|上午|下午|晚上)/g, '');
   remaining = remaining.replace(/\d{1,2}:\d{2}/g, '');
   remaining = remaining.replace(/\d{1,2}\s*点(半)?/g, '');
-  remaining = remaining.replace(/[零一二三四五六七八九十]+点(半)?/g, '');
-  remaining = remaining.trim();
+    remaining = remaining.replace(/[零一二三四五六七八九十]+点(半)?/g, '');
+    remaining = remaining.replace(/[零一二三四五六七八九十]+\s*分(钟)?/g, '');
+    remaining = remaining.replace(/\d{1,2}\s*分(钟)?/g, '');
+    remaining = remaining.trim();
   
   // 在设备列表中查找匹配
   for (const [groupName, config] of Object.entries(cachedDevices)) {
@@ -3594,37 +3733,20 @@ function fallbackParseSchedule(text) {
 }
 
 /**
- * 将中文数字转换为阿拉伯数字
- */
-function chineseToNumber(chineseNum) {
-  const chineseDigits = {'零':0, '一':1, '二':2, '三':3, '四':4, '五':5, '六':6, '七':7, '八':8, '九':9, '十':10};
-  let result = 0;
-  let temp = 0;
-  
-  for (const char of chineseNum) {
-    if (char === '十') {
-      result += temp * 10 || 10;
-      temp = 0;
-    } else {
-      temp = chineseDigits[char] || 0;
-    }
-  }
-  result += temp;
-  return result;
-}
-
-/**
  * 将时间字符串转换为完整的日期时间
  * 支持格式：
  * 1. 绝对时间格式："14:30", "9:00"
  * 2. 相对时间格式："20分钟", "1小时", "30秒"
  */
 function convertTimeToDateTime(timeStr, recurring, weekday) {
+  if (!timeStr || typeof timeStr !== 'string' || !timeStr.trim()) {
+    return null;
+  }
   const now = new Date();
   let targetDate = new Date(now);
   
   // 首先尝试解析相对时间格式（如 "20分钟", "1小时"）
-  const relativeMatch = timeStr.match(/(\d+)\s*(分钟|分|小时|时|秒)/);
+  const relativeMatch = timeStr.match(/^\s*(\d+)\s*(分钟|分|小时|时|秒)\s*$/);
   if (relativeMatch && recurring === 'once') {
     // 相对时间格式：从现在开始计算
     const value = parseInt(relativeMatch[1]);
@@ -3642,17 +3764,59 @@ function convertTimeToDateTime(timeStr, recurring, weekday) {
     targetDate.setTime(now.getTime() + milliseconds);
     return targetDate;
   }
+
+  // 时长格式 "H:MM:SS"（App 快速选择，如 "01:00:00" 表示 1 小时后）：
+  // 按从现在开始的延迟计算，而不是拆成 clock time 的 01:00
+  const durationMatch = timeStr.match(/^\s*(\d{1,2}):(\d{2}):(\d{2})\s*$/);
+  if (durationMatch && recurring === 'once') {
+    const dh = parseInt(durationMatch[1], 10);
+    const dm = parseInt(durationMatch[2], 10);
+    const ds = parseInt(durationMatch[3], 10);
+    if (dh <= 99 && dm <= 59 && ds <= 59) {
+      targetDate.setTime(now.getTime() + (dh * 3600 + dm * 60 + ds) * 1000);
+      return targetDate;
+    }
+  }
   
-  // 解析绝对时间格式（如 "14:30"）
-  const [hour, minute] = timeStr.split(':').map(Number);
+  let hour = NaN;
+  let minute = NaN;
+  const chineseMatch = timeStr.match(/^\s*(凌晨|早上|早晨|上午|中午|下午|晚上)?\s*([0-9]{1,2}|[零一二三四五六七八九十]{1,3})\s*[点时]\s*(半|[0-9]{1,2}|[零一二三四五六七八九十]{1,3})?\s*分?\s*$/);
+  if (chineseMatch) {
+    const period = chineseMatch[1];
+    hour = parseInt(chineseMatch[2], 10);
+    if (isNaN(hour)) {
+      hour = chineseToNumber(chineseMatch[2]) || 0;
+    }
+    if (chineseMatch[3] === '半') {
+      minute = 30;
+    } else if (chineseMatch[3] !== undefined) {
+      minute = parseInt(chineseMatch[3], 10);
+      if (isNaN(minute)) {
+        minute = chineseToNumber(chineseMatch[3]) || 0;
+      }
+    } else {
+      minute = 0;
+    }
+    if ((period === '下午' || period === '晚上') && hour < 12) {
+      hour += 12;
+    } else if (period === '中午' && hour < 11) {
+      hour += 12;
+    } else if (period === '凌晨' && hour === 12) {
+      hour = 0;
+    }
+  } else {
+    const parts = timeStr.split(':');
+    hour = Number(parts[0]);
+    minute = parts.length > 1 ? Number(parts[1]) : 0;
+  }
   
   // 验证时间是否有效
-  if (isNaN(hour) || (minute !== undefined && isNaN(minute))) {
+  if (isNaN(hour) || isNaN(minute)) {
     console.error(`[时间解析] 无效的时间格式: ${timeStr}`);
     return null;  // 返回null表示解析失败
   }
   
-  const finalMinute = minute !== undefined ? minute : 0;
+  const finalMinute = minute;
   
   if (recurring === 'once') {
     // 一次性任务：今天或明天
@@ -3712,11 +3876,24 @@ function parseRecurringTimePoint(timeValue) {
     point.setHours(Number(match[1]), Number(match[2]), 0, 0);
     return point;
   }
+  // 回退：纯 "H:mm" / "HH:mm" 格式（App旧版本快速选择提交的裸时间字符串）
+  const plainMatch = str.match(/^(\d{1,2}):(\d{2})$/);
+  if (plainMatch) {
+    const hour = Number(plainMatch[1]);
+    const minute = Number(plainMatch[2]);
+    if (hour >= 0 && hour < 24 && minute >= 0 && minute < 60) {
+      const now = new Date();
+      const point = new Date(now);
+      point.setHours(hour, minute, 0, 0);
+      return point;
+    }
+  }
   return null;
 }
 
 // 接口：AI定时指令（自然语言创建定时任务）
-app.post('/api/ai-schedule', async (req, res) => {
+// AI定时指令处理器（独立命名函数：/api/ai-advanced 检测定时意图后直接内部转交，避免"19:25开电视"被立即执行）
+async function handleAiSchedule(req, res) {
   try {
     const { text } = req.body;
 
@@ -3752,47 +3929,35 @@ app.post('/api/ai-schedule', async (req, res) => {
       });
     }
 
-    // 如果没有slot，尝试查找设备的第一个控制单元
-    let slot = parsed.slot;
-    if (!slot) {
-      for (const [groupName, config] of Object.entries(cachedDevices)) {
-        const displayName = config.displayName || groupName;
-        if (displayName === parsed.device || groupName === parsed.device) {
-          const controlUnits = config.units.filter(u => u.type === 'control' || u.type === undefined);
-          if (controlUnits.length > 0) {
-            slot = controlUnits[0].id;
-            parsed.slot = slot;
-            break;
-          }
-        }
-      }
-    }
-
-    if (!slot) {
+    // 解析目标控制单元列表（与即时指令共用7级优先级+2例外规则，详见 resolveScheduleTargets）：
+    // - 指令含"只"：控制单元优先于同名设备组（如"只开电视" -> 电视单元）
+    // - 指令不含"只"且组与单元同名：设备组优先（如"打开电视" -> 电视+机顶盒）
+    // - 同名控制单元全部命中（如"打开氧气" -> 各鱼缸氧气单元）
+    const targets = resolveScheduleTargets(text, parsed);
+    if (targets.length === 0) {
       return res.status(400).json({ 
         code: 400, 
         msg: '无法找到对应的设备控制单元' 
       });
     }
 
-    // 获取设备显示名用于任务名称
-    let deviceDisplayName = parsed.device;
-    for (const [groupName, config] of Object.entries(cachedDevices)) {
-      const displayName = config.displayName || groupName;
-      if (displayName === parsed.device || groupName === parsed.device) {
-        deviceDisplayName = displayName;
-        break;
-      }
-    }
+    // 多目标时的任务名称（列出各单元名，如"电视、机顶盒"）
+    const unitNames = targets.map(target => target.unitName).filter(name => name && name.length > 0);
+    const targetLabel = unitNames.length > 1 ? unitNames.join('、') : (targets[0].device || parsed.device);
 
     // 转换动作
     const cmd = parsed.action === '打开' ? 'ON' : 'OFF';
 
-    // 根据重复类型创建定时任务
-    const taskId = `${slot}-${Date.now()}`;
+    // 根据重复类型为每个目标创建定时任务
+    const taskIds = [];
     let responseMsg = '';
 
-    if (parsed.recurring === 'once') {
+    for (const target of targets) {
+      const slot = target.slot;
+      const taskId = `${slot}-${Date.now()}`;
+      taskIds.push(taskId);
+
+      if (parsed.recurring === 'once') {
       // 一次性任务
       const targetDate = convertTimeToDateTime(parsed.time, 'once', null);
       
@@ -3825,7 +3990,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       scheduledTasks[taskId] = {
         timer,
         id: taskId,
-        name: `${parsed.time} ${parsed.action}${deviceDisplayName}`,
+        name: `${parsed.time} ${parsed.action}${targetLabel}`,
         unitId: slot,
         cmd,
         time: targetDate.toISOString(),
@@ -3836,7 +4001,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       // 保存到文件
       saveSchedules(getSchedulesForSave());
       console.log(`[AI定时任务] 一次性任务已保存到文件: ${taskId}`);
-      responseMsg = `一次性定时任务已设置：${targetDate.toLocaleString('zh-CN')} ${parsed.action}${deviceDisplayName}`;
+      responseMsg = `一次性定时任务已设置：${targetDate.toLocaleString('zh-CN')} ${parsed.action}${targetLabel}`;
 
     } else if (parsed.recurring === 'daily') {
       // 每日任务
@@ -3860,7 +4025,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       scheduledTasks[taskId] = {
         timer: startTimer,
         id: taskId,
-        name: `每天${parsed.time} ${parsed.action}${deviceDisplayName}`,
+        name: `每天${parsed.time} ${parsed.action}${targetLabel}`,
         unitId: slot,
         cmd,
         interval: 86400000,
@@ -3873,7 +4038,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       // 保存到文件
       saveSchedules(getSchedulesForSave());
       console.log(`[AI定时任务] 每日任务已保存到文件: ${taskId}`);
-      responseMsg = `每日定时任务已设置：每天${parsed.time} ${parsed.action}${deviceDisplayName}`;
+      responseMsg = `每日定时任务已设置：每天${parsed.time} ${parsed.action}${targetLabel}`;
 
     } else if (parsed.recurring === 'weekly') {
       // 每周任务
@@ -3901,7 +4066,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       scheduledTasks[taskId] = {
         timer: startTimer,
         id: taskId,
-        name: `每周${parsed.weekday}${parsed.time} ${parsed.action}${deviceDisplayName}`,
+        name: `每周${parsed.weekday}${parsed.time} ${parsed.action}${targetLabel}`,
         unitId: slot,
         cmd,
         interval: 604800000,
@@ -3914,7 +4079,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       // 保存到文件
       saveSchedules(getSchedulesForSave());
       console.log(`[AI定时任务] 每周任务已保存到文件: ${taskId}`);
-      responseMsg = `每周定时任务已设置：每周${parsed.weekday}${parsed.time} ${parsed.action}${deviceDisplayName}`;
+      responseMsg = `每周定时任务已设置：每周${parsed.weekday}${parsed.time} ${parsed.action}${targetLabel}`;
 
     } else if (parsed.recurring === 'interval') {
       // 周期性间隔任务（每隔X分钟/小时）
@@ -3981,7 +4146,7 @@ app.post('/api/ai-schedule', async (req, res) => {
       scheduledTasks[taskId] = {
         timer,
         id: taskId,
-        name: `每${minutes}分钟 ${parsed.action}${deviceDisplayName}`,
+        name: `每${minutes}分钟 ${parsed.action}${targetLabel}`,
         unitId: slot,
         cmd,
         interval: intervalMs,
@@ -3994,7 +4159,8 @@ app.post('/api/ai-schedule', async (req, res) => {
       // 保存到文件
       saveSchedules(getSchedulesForSave());
       console.log(`[AI定时任务] 周期任务已保存到文件: ${taskId}`);
-      responseMsg = `周期定时任务已设置：每${minutes}分钟 ${parsed.action}${deviceDisplayName}`;
+      responseMsg = `周期定时任务已设置：每${minutes}分钟 ${parsed.action}${targetLabel}`;
+      }
     }
 
     console.log(`[AI定时任务] ${responseMsg}`);
@@ -4010,11 +4176,12 @@ app.post('/api/ai-schedule', async (req, res) => {
     res.json({
       code: 200,
       msg: responseMsg,
-      taskId,
+      taskId: taskIds[0],
+      taskIds,
       schedule: {
         action: parsed.action,
-        device: deviceDisplayName,
-        slot,
+        device: targetLabel,
+        slot: targets[0].slot,
         time: parsed.time,
         recurring: parsed.recurring,
         weekday: parsed.weekday
@@ -4029,7 +4196,9 @@ app.post('/api/ai-schedule', async (req, res) => {
       msg: '服务器内部错误' 
     });
   }
-});
+}
+
+app.post('/api/ai-schedule', handleAiSchedule);
 
 // 接口：AI自然语言控制（高级版）
 app.post('/api/ai-advanced', async (req, res) => {
@@ -4047,6 +4216,13 @@ app.post('/api/ai-advanced', async (req, res) => {
     console.log(`==================== AI高级指令请求 ====================`);
     console.log(`用户输入（原始指令）: ${text}`);
     console.log(`-----------------------------------------------------`);
+
+    // 时间表达式守卫：含明确时刻/周期/相对时间的指令属于定时任务而非立即执行，
+    // 自动转交定时任务处理器（H5前端已按关键词路由，此处兜底直接API调用）
+    if (containsScheduleIntent(text)) {
+      console.log(`[AI高级] 检测到定时意图，转交定时任务处理: ${text}`);
+      return handleAiSchedule(req, res);
+    }
 
     // 调用AI解析，返回多个结果
     const parsedResults = await parseAdvancedCommand(text);
@@ -4085,6 +4261,7 @@ const server = app.listen(WEB_PORT, '0.0.0.0', async () => {
   console.log(`内网MQTT TCP服务器: ${MQTT_INTERNAL_SERVER}`);
   console.log(`控制主题: ${MQTT_TOPIC_PREFIX}/设备单元ID/${CTRL_TOPIC_SUFFIX} (内网TCP下发)`);
   console.log(`状态主题: ${MQTT_TOPIC_PREFIX}/设备单元ID/${STATE_TOPIC_SUFFIX} (外网WebSocket获取)`);
+  console.log(`心跳主题: ${MQTT_TOPIC_PREFIX}/设备单元ID/${HEARTBEAT_TOPIC_SUFFIX} (lowPower设备离线判定, retain恒为false)`);
   console.log(`基础AI接口：POST /api/ai`);
   
   // 初始化定时任务（从文件加载）
@@ -4093,6 +4270,24 @@ const server = app.listen(WEB_PORT, '0.0.0.0', async () => {
   
   // 在服务器启动时加载初始设备配置
   await loadInitialDevices();
+
+  // 配置加载完成后再建立 MQTT 连接：broker 的 retained 重放（如水位 HIGH/LOW）
+  // 到达时 unitIsRegistered 已能放行，"变化才上报"的单元在服务重启后可立即恢复真实值
+  connectMqttWhenReady();
+
+  // 获取配置服务Token（设备管理代理使用），并每90分钟定时刷新（Token有效期2小时）
+  // 等MQTT凭据就绪后再获取，避免启动时序下凭据尚未就绪
+  (async function waitForTokenReady() {
+    const _cred = auth.getMqttCredentials();
+    if (_cred && _cred.username && _cred.password) {
+      await refreshConfigServiceToken().catch(() => {});
+      return;
+    }
+    setTimeout(waitForTokenReady, 500);
+  })();
+  setInterval(() => {
+    refreshConfigServiceToken().catch(() => {});
+  }, 90 * 60 * 1000);
   
   // 开始监听文件变化
   watchDevicesFile();

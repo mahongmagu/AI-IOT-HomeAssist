@@ -1,0 +1,21 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../../ESP"
+		},
+		{
+			"path": "../../HarmonyOS-ArkTS"
+		},
+		{
+			"path": "../../Android"
+		}
+	],
+	"settings": {
+		"workbench.colorTheme": "Default Dark Modern",
+		"workbench.colorCustomizations": {},
+		"androidToolkit.projectView.mode": "files"
+	}
+}

@@ -189,12 +189,24 @@ h2{margin-bottom:20px;color:#333}
 </style>
 </head>
 <body>
+<!-- 登录页面 -->
+<div id="login-page" style="max-width:400px;margin:80px auto;">
+  <div class="card">
+    <h2 style="text-align:center;margin-bottom:20px;">🔐 IoT设备配置</h2>
+    <p style="text-align:center;color:#666;margin-bottom:20px;" id="login-msg">请登录以访问设备配置</p>
+    <input class="input" id="login-username" placeholder="用户名">
+    <input class="input" id="login-password" type="password" placeholder="密码" style="margin-bottom:15px;">
+    <p id="login-error" style="color:#dc3545;font-size:14px;margin-bottom:10px;display:none;"></p>
+    <button class="btn add-btn" onclick="login()" style="width:100%;">登 录</button>
+  </div>
+</div>
+<!-- 主内容区（登录后显示） -->
+<div id="main-content" style="display:none;">
 <!-- 顶部导航：设备组管理 / 场景自动化 -->
 <div class="nav-tabs">
   <button class="nav-tab active" id="nav-tab-groups" onclick="showMainView('groups')">设备组管理</button>
   <button class="nav-tab" id="nav-tab-scenes" onclick="showMainView('scenes')">场景自动化</button>
 </div>
-
 <!-- 场景列表页面 -->
 <div id="scene-list-page" class="card" style="display:none;">
   <h2>场景自动化</h2>
@@ -214,7 +226,6 @@ h2{margin-bottom:20px;color:#333}
     </table>
   </div>
 </div>
-
 <!-- 创建/编辑场景页面 -->
 <div id="scene-edit-page" class="card" style="display:none;">
   <button class="btn back-btn" onclick="showScenesPage()">← 返回场景列表</button>
@@ -224,22 +235,18 @@ h2{margin-bottom:20px;color:#333}
   <label style="display:block;margin:8px 0;font-size:14px;">
     <input type="checkbox" id="scene-enabled" checked style="width:auto;margin-right:6px;">启用场景（满足条件时自动触发）
   </label>
-
   <div class="scene-section">
     <h3>当满足（条件之间可 AND/OR 组合）</h3>
     <div id="scene-conditions-list"></div>
     <button class="btn scene-add-btn" style="width:100%;" onclick="openConditionPicker()">＋ 添加条件</button>
   </div>
-
   <div class="scene-section">
     <h3>执行（动作按顺序执行）</h3>
     <div id="scene-actions-list"></div>
     <button class="btn scene-add-btn" style="width:100%;" onclick="openActionPicker()">＋ 添加任务</button>
   </div>
-
   <button class="btn add-btn" style="width:100%;" onclick="saveScene()">保存场景</button>
 </div>
-
 <!-- 设备组管理页面 -->
 <div id="group-management-page" class="card">
   <h2>设备组管理</h2>
@@ -263,7 +270,6 @@ h2{margin-bottom:20px;color:#333}
     <!-- 设备组列表将动态生成 -->
   </div>
 </div>
-
 <!-- 设备组详情页面 -->
 <div id="group-detail-page" class="card" style="display:none;">
   <button class="btn back-btn" onclick="showGroupManagementPage()">← 返回设备组列表</button>
@@ -296,6 +302,19 @@ h2{margin-bottom:20px;color:#333}
         <option value="OFF" selected>OFF</option>
       </select>
     </div>
+    <div id="unit-mode-row" style="margin-bottom:10px;display:none;">
+      <label style="display:inline-block;width:100px;">手动/自动：</label>
+      <label style="display:inline-block;">
+        <input type="checkbox" id="unit-mode-capable"> 支持手动/自动切换
+      </label>
+      <label id="unit-mode-manual-wrap" style="display:inline-block;margin-left:10px;display:none;">
+        初始
+        <select class="input" id="unit-mode-manual" style="width:auto;padding:6px;">
+          <option value="0" selected>自动</option>
+          <option value="1">手动</option>
+        </select>
+      </label>
+    </div>
     <button class="btn add-btn" type="submit">添加设备单元</button>
   </form>
   
@@ -303,14 +322,70 @@ h2{margin-bottom:20px;color:#333}
     <!-- 设备单元列表将动态生成 -->
   </div>
 </div>
-
 <script>
 const api = '/api';
-
+let authToken = null;
+function authFetch(url, options = {}) {
+  const headers = options.headers || {};
+  if (authToken) {
+    headers['Authorization'] = 'Bearer ' + authToken;
+  }
+  return fetch(url, { ...options, headers });
+}
+async function checkAuthConfig() {
+  try {
+    const res = await fetch('/api/auth/config');
+    const result = await res.json();
+    if (result.code === 200) {
+      if (result.autoAuthSuccess && result.token) {
+        authToken = result.token;
+        console.log('[认证] 环境变量凭据自动认证成功，进入系统');
+        return true;
+      }
+      if (result.hasCredentials && result.username) {
+        document.getElementById('login-username').value = result.username;
+        document.getElementById('login-msg').textContent = '环境变量凭据认证失败，请手动输入';
+      }
+    }
+  } catch (e) {
+    console.error('[认证] 获取配置失败:', e);
+  }
+  return false;
+}
+async function login() {
+  const username = document.getElementById('login-username').value;
+  const password = document.getElementById('login-password').value;
+  const errorEl = document.getElementById('login-error');
+  if (!username || !password) {
+    errorEl.textContent = '请输入用户名和密码';
+    errorEl.style.display = 'block';
+    return;
+  }
+  errorEl.style.display = 'none';
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const result = await res.json();
+    if (result.code === 200 && result.data && result.data.token) {
+      authToken = result.data.token;
+      document.getElementById('login-page').style.display = 'none';
+      document.getElementById('main-content').style.display = 'block';
+      showGroupManagementPage();
+    } else {
+      errorEl.textContent = result.msg || '登录失败';
+      errorEl.style.display = 'block';
+    }
+  } catch (e) {
+    errorEl.textContent = '登录失败：' + e.message;
+    errorEl.style.display = 'block';
+  }
+}
 // 当前视图状态
 let currentView = 'groups'; // 'groups' 或 'units'
 let currentGroup = null;
-
 // 显示设备组管理页面
 function showGroupManagementPage() {
   currentView = 'groups';
@@ -322,7 +397,6 @@ function showGroupManagementPage() {
   document.getElementById('error-message-groups').style.display = 'none';
   loadGroupsList();
 }
-
 // 显示设备组详情页面
 function showGroupDetailPage(groupName) {
   currentView = 'units';
@@ -335,11 +409,10 @@ function showGroupDetailPage(groupName) {
   document.getElementById('error-message-units').style.display = 'none';
   loadGroupDetails(groupName);
 }
-
 // 加载设备组列表
 async function loadGroupsList() {
   try {
-    const res = await fetch(`${api}/devices`);
+    const res = await authFetch(`${api}/devices`);
     
     if (!res.ok) {
       throw new Error(`HTTP错误 ${res.status}: ${res.statusText}`);
@@ -383,7 +456,6 @@ async function loadGroupsList() {
     document.getElementById('error-message-groups').style.display = 'block';
   }
 }
-
 // 编辑设备组
 async function editGroup(groupName, displayName, location, lowPower) {
   // 创建编辑模态框
@@ -417,19 +489,15 @@ async function editGroup(groupName, displayName, location, lowPower) {
     </div>
   `;
   document.body.appendChild(modal);
-
   // 绑定事件监听器
 document.getElementById('save-group-btn').addEventListener('click', () => {
   saveGroupEdit(groupName);
 });
-
   
   document.getElementById('cancel-group-btn').addEventListener('click', () => {
     closeEditModal();
   });
 }
-
-
 // 关闭编辑模态框
 function closeEditModal() {
   const modal = document.getElementById('edit-group-modal-overlay');
@@ -437,12 +505,11 @@ function closeEditModal() {
     document.body.removeChild(modal);
   }
 }
-
 // 保存设备组编辑
 async function saveGroupEdit(originalGroupName) {
   try {
     // 首先获取当前设备组的完整信息
-    const groupRes = await fetch(`${api}/devices/${originalGroupName}`);
+    const groupRes = await authFetch(`${api}/devices/${originalGroupName}`);
     if (!groupRes.ok) {
       throw new Error(`获取设备组信息失败: HTTP ${groupRes.status}`);
     }
@@ -462,15 +529,27 @@ async function saveGroupEdit(originalGroupName) {
       return;
     }
     
+    // 依据低功耗勾选状态调整「唤醒时间」单元后，再发送更新请求（服务端同样会兜底校验）
+    let editUnits = groupData.units || [];
+    if (lowPower) {
+      // 转成或保持低功耗：缺省自动添加「唤醒时间」单元（缺省值 5，缺失则自动注入）
+      if (!editUnits.some(u => u.name === '唤醒时间')) {
+        editUnits = editUnits.concat([{ name: '唤醒时间', status: '5', type: 'data' }]);
+      }
+    } else {
+      // 低功耗转正常：自动删除「唤醒时间」单元
+      editUnits = editUnits.filter(u => u.name !== '唤醒时间');
+    }
+    
     // 发送更新请求
     const updateBody = {
         name: name,
         displayName: displayName,
         location: location,
-        units: groupData.units || []  // 保留原有的units信息
+        units: editUnits  // 保留原有的units信息
     };
     if (lowPower) updateBody.lowPower = true;
-    const res = await fetch(`${api}/devices/${originalGroupName}`, {
+    const res = await authFetch(`${api}/devices/${originalGroupName}`, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(updateBody)
@@ -495,14 +574,11 @@ async function saveGroupEdit(originalGroupName) {
     alert(`更新失败: ${error.message}`);
   }
 }
-
-
 // 编辑设备单元
-
 // 加载设备组详情
 async function loadGroupDetails(groupName) {
   try {
-    const res = await fetch(`${api}/devices/${groupName}`);
+    const res = await authFetch(`${api}/devices/${groupName}`);
     
     if (!res.ok) {
       throw new Error(`HTTP错误 ${res.status}: ${res.statusText}`);
@@ -520,7 +596,7 @@ async function loadGroupDetails(groupName) {
     document.getElementById('group-detail-location').textContent = group.location || '未设置';
     
     // 加载设备单元列表
-    const unitsRes = await fetch(`${api}/devices/${groupName}/units`);
+    const unitsRes = await authFetch(`${api}/devices/${groupName}/units`);
     
     if (!unitsRes.ok) {
       throw new Error(`HTTP错误 ${unitsRes.status}: ${unitsRes.statusText}`);
@@ -533,10 +609,12 @@ async function loadGroupDetails(groupName) {
     }
     
     const units = unitsResult.data;
-    document.getElementById('group-units-count').textContent = units.length;
+    // 排除 heartbeat 系统单元（仅服务端离线检测使用，不在配置界面展示/编辑/删除）
+    const businessUnits = units.filter(u => u.type !== 'heartbeat');
+    document.getElementById('group-units-count').textContent = businessUnits.length;
     
     // 生成单元列表
-    const unitsListHtml = units.map(unit => {
+    const unitsListHtml = businessUnits.map(unit => {
       let typeClass, typeLabel;
       if (unit.type === 'control') {
         typeClass = 'control-type';
@@ -565,9 +643,9 @@ async function loadGroupDetails(groupName) {
           <div class="status">ID: <span>${unit.id}</span></div>
           <div class="status">状态: <span>${unit.status}</span></div>
           <button class="btn update-btn" style="width:auto;padding:5px 10px;font-size:12px;" 
-                  onclick="editUnit('${unit.id}', '${unit.name}', '${unit.status}', '${unit.type}')">编辑</button>
-          <button class="btn delete-btn" style="width:auto;padding:5px 10px;font-size:12px;" 
-                  onclick="deleteUnit('${unit.id}')">删除</button>
+                  onclick="editUnit('${unit.id}', '${unit.name}', '${unit.status}', '${unit.type}', ${group.lowPower === true && unit.name === '唤醒时间'}, ${unit.modeCapable ? 'true' : 'false'}, ${unit.modeManual ? 'true' : 'false'})">编辑</button>
+          <button class="btn delete-btn" style="width:auto;padding:5px 10px;font-size:12px;${group.lowPower === true && unit.name === '唤醒时间' ? 'opacity:.5;cursor:not-allowed;' : ''}" 
+                  ${group.lowPower === true && unit.name === '唤醒时间' ? 'onclick="return false;" data-wakeup-lock="1"' : `onclick="deleteUnit('${unit.id}')"`}>删除</button>
         </div>
       `;
     }).join('');
@@ -579,7 +657,6 @@ async function loadGroupDetails(groupName) {
     document.getElementById('error-message-units').style.display = 'block';
   }
 }
-
 // 添加设备组
 async function addGroup(name, displayName, location = null, lowPower = false) {
   try {
@@ -589,8 +666,12 @@ async function addGroup(name, displayName, location = null, lowPower = false) {
         location,
         units: []
     };
-    if (lowPower) body.lowPower = true;
-    const res = await fetch(`${api}/devices`, {
+    if (lowPower) {
+      body.lowPower = true;
+      // 低功耗设备界面缺省自动添加「唤醒时间」data 单元（缺省值 5，服务端离线判定依据，不可删除）
+      body.units.push({ name: '唤醒时间', status: '5', type: 'data' });
+    }
+    const res = await authFetch(`${api}/devices`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify(body)
@@ -614,7 +695,6 @@ async function addGroup(name, displayName, location = null, lowPower = false) {
     alert(`添加失败: ${error.message}`);
   }
 }
-
 // 删除设备组
 async function deleteGroup(groupName) {
   if (!confirm(`确定要删除设备组 "${groupName}" 吗？此操作不可撤销！`)) {
@@ -622,7 +702,7 @@ async function deleteGroup(groupName) {
   }
   
   try {
-    const res = await fetch(`${api}/devices/${groupName}`, {
+    const res = await authFetch(`${api}/devices/${groupName}`, {
       method: 'DELETE'
     });
     
@@ -643,17 +723,18 @@ async function deleteGroup(groupName) {
     alert(`删除失败: ${error.message}`);
   }
 }
-
 // 添加设备单元
-async function addUnit(groupId, name, status, type) {
+async function addUnit(groupId, name, status, type, modeCapable = false, modeManual = false) {
   try {
-    const res = await fetch(`${api}/devices/${groupId}/units`, {
+    const res = await authFetch(`${api}/devices/${groupId}/units`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
         name,
         status,
-        type
+        type,
+        modeCapable,
+        ...(modeCapable ? { modeManual, autoState: 'OFF', manualState: 'OFF' } : {})
       })
     });
     
@@ -675,9 +756,10 @@ async function addUnit(groupId, name, status, type) {
     alert(`添加失败: ${error.message}`);
   }
 }
-
 // 编辑设备单元
-async function editUnit(unitId, name, status, type) {
+async function editUnit(unitId, name, status, type, wakeupReadOnly = false, modeCapable = false, modeManual = false) {
+  // lowPower 设备的「唤醒时间」单元仅可修改状态值，名称/类型保持只读（与服务端强校验呼应）
+  const fieldDisabled = wakeupReadOnly ? 'disabled' : '';
   // 根据设备类型生成状态输入HTML
   let statusHtml;
   if (type === 'control') {
@@ -707,13 +789,14 @@ async function editUnit(unitId, name, status, type) {
   modal.innerHTML = `
     <div style="background:white;padding:20px;border-radius:8px;width:90%;max-width:500px;">
       <h3>编辑设备单元</h3>
+      ${wakeupReadOnly ? '<div style="margin-bottom:10px;padding:8px;background:#fff3cd;border-radius:6px;font-size:12px;color:#856404;">低功耗设备的「唤醒时间」单元为离线判定依据，仅可修改「状态」值。</div>' : ''}
       <div style="margin-bottom:10px;">
         <label style="display:inline-block;width:100px;">名称：</label>
-        <input class="input" id="edit-unit-name" placeholder="设备单元名称" value="${name}" style="width:calc(100% - 110px);display:inline-block;">
+        <input class="input" id="edit-unit-name" placeholder="设备单元名称" value="${name}" ${fieldDisabled} style="width:calc(100% - 110px);display:inline-block;${wakeupReadOnly ? 'background:#f0f0f0;' : ''}">
       </div>
       <div style="margin-bottom:10px;">
         <label style="display:inline-block;width:100px;">类型：</label>
-        <select id="edit-unit-type" style="width:calc(100% - 110px);display:inline-block;padding:14px;border:1px solid #ddd;border-radius:12px;font-size:16px;">
+        <select id="edit-unit-type" ${fieldDisabled} style="width:calc(100% - 110px);display:inline-block;padding:14px;border:1px solid #ddd;border-radius:12px;font-size:16px;${wakeupReadOnly ? 'background:#f0f0f0;' : ''}">
           <option value="control" ${type === 'control' ? 'selected' : ''}>control (控制)</option>
           <option value="state" ${type === 'state' ? 'selected' : ''}>state (状态)</option>
           <option value="text" ${type === 'text' ? 'selected' : ''}>text (文本)</option>
@@ -724,6 +807,19 @@ async function editUnit(unitId, name, status, type) {
         <label style="display:inline-block;width:100px;">状态：</label>
         ${statusHtml}
       </div>
+      <div id="edit-unit-mode-row" style="margin-bottom:10px;${type === 'control' && !wakeupReadOnly ? '' : 'display:none;'}">
+        <label style="display:inline-block;width:100px;">手动/自动：</label>
+        <label style="display:inline-block;">
+          <input type="checkbox" id="edit-unit-mode-capable" ${modeCapable ? 'checked' : ''}> 支持手动/自动切换
+        </label>
+        <label id="edit-unit-mode-manual-wrap" style="display:inline-block;margin-left:10px;${modeCapable && !wakeupReadOnly ? '' : 'display:none;'}">
+          初始
+          <select class="input" id="edit-unit-mode-manual" style="width:auto;padding:6px;">
+            <option value="0" ${modeCapable && !modeManual ? 'selected' : ''}>自动</option>
+            <option value="1" ${modeManual ? 'selected' : ''}>手动</option>
+          </select>
+        </label>
+      </div>
       <div style="display:flex;gap:10px;margin-top:15px;">
         <button class="btn update-btn" id="save-unit-btn" style="flex:1;">保存</button>
         <button class="btn back-btn" id="cancel-unit-btn" style="flex:1;">取消</button>
@@ -731,7 +827,6 @@ async function editUnit(unitId, name, status, type) {
     </div>
   `;
   document.body.appendChild(modal);
-
   // 绑定事件监听器
   document.getElementById('save-unit-btn').addEventListener('click', () => {
     saveUnitEdit(unitId);
@@ -741,6 +836,8 @@ async function editUnit(unitId, name, status, type) {
   document.getElementById('edit-unit-type').addEventListener('change', function() {
     const newType = this.value;
     const statusContainer = document.getElementById('edit-unit-status-container');
+    const modeRow = document.getElementById('edit-unit-mode-row');
+    if (modeRow) modeRow.style.display = newType === 'control' ? '' : 'none';
     
     if (newType === 'control') {
       statusContainer.innerHTML = `
@@ -766,8 +863,12 @@ async function editUnit(unitId, name, status, type) {
   document.getElementById('cancel-unit-btn').addEventListener('click', () => {
     closeUnitEditModal();
   });
+  
+  // 勾选"支持手动/自动切换"时显示初始模式选择
+  document.getElementById('edit-unit-mode-capable').addEventListener('change', function() {
+    document.getElementById('edit-unit-mode-manual-wrap').style.display = this.checked ? 'inline-block' : 'none';
+  });
 }
-
 // 关闭设备单元编辑模态框
 function closeUnitEditModal() {
   const modal = document.getElementById('edit-unit-modal-overlay');
@@ -775,7 +876,6 @@ function closeUnitEditModal() {
     document.body.removeChild(modal);
   }
 }
-
 // 保存设备单元编辑
 async function saveUnitEdit(unitId) {
   const newName = document.getElementById('edit-unit-name').value;
@@ -787,14 +887,21 @@ async function saveUnitEdit(unitId) {
     return;
   }
   
+  const modeCapableEl = document.getElementById('edit-unit-mode-capable');
+  const modeCapable = !!modeCapableEl && modeCapableEl.checked;
+  const modeManualEl = document.getElementById('edit-unit-mode-manual');
+  const modeManual = modeCapable && modeManualEl && modeManualEl.value === '1';
+  
   try {
-    const res = await fetch(`${api}/devices/${currentGroup}/units/${unitId}`, {
+    const res = await authFetch(`${api}/devices/${currentGroup}/units/${unitId}`, {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
         name: newName,
         status: newStatus,
-        type: newType
+        type: newType,
+        modeCapable,
+        ...(modeCapable ? { modeManual, autoState: 'OFF', manualState: 'OFF' } : {})
       })
     });
     
@@ -817,7 +924,6 @@ async function saveUnitEdit(unitId) {
     alert(`更新失败: ${error.message}`);
   }
 }
-
 // 删除设备单元
 async function deleteUnit(unitId) {
   if (!confirm(`确定要删除设备单元 "${unitId}" 吗？此操作不可撤销！`)) {
@@ -825,7 +931,18 @@ async function deleteUnit(unitId) {
   }
   
   try {
-    const res = await fetch(`${api}/devices/${currentGroup}/units/${unitId}`, {
+    // 低功耗设备组的「唤醒时间」单元不可删除（离线判定依据，与服务端约束呼应）
+    try {
+      const groupInfo = await (await authFetch(`${api}/devices/${currentGroup}`)).json();
+      const g = groupInfo?.data;
+      const target = (g?.units || []).find(u => u.id === unitId);
+      if (g?.lowPower === true && target && target.name === '唤醒时间') {
+        alert('低功耗设备的「唤醒时间」单元用于离线判定，不可删除；如需删除请先将其转为正常设备');
+        return;
+      }
+    } catch (e) { /* 组信息获取失败则交由服务端兜底校验 */ }
+    
+    const res = await authFetch(`${api}/devices/${currentGroup}/units/${unitId}`, {
       method: 'DELETE'
     });
     
@@ -846,7 +963,6 @@ async function deleteUnit(unitId) {
     alert(`删除失败: ${error.message}`);
   }
 }
-
 // 表单提交事件监听
 document.getElementById('add-group-form').addEventListener('submit', function(e) {
   e.preventDefault();
@@ -862,11 +978,12 @@ document.getElementById('add-group-form').addEventListener('submit', function(e)
   
   addGroup(name, displayName, location, lowPower);
 });
-
 // 设备类型变更时，调整状态输入方式
 document.getElementById('unit-type').addEventListener('change', function() {
   const type = this.value;
   const statusContainer = document.getElementById('unit-status').parentNode;
+  const modeRow = document.getElementById('unit-mode-row');
+  if (modeRow) modeRow.style.display = type === 'control' ? '' : 'none';
   
   if (type === 'control') {
     // 控制型设备只能选择 ON 或 OFF
@@ -891,7 +1008,6 @@ document.getElementById('unit-type').addEventListener('change', function() {
     `;
   }
 });
-
 document.getElementById('add-unit-form').addEventListener('submit', function(e) {
   e.preventDefault();
   const name = document.getElementById('unit-name').value;
@@ -903,32 +1019,35 @@ document.getElementById('add-unit-form').addEventListener('submit', function(e) 
     return;
   }
   
-  addUnit(currentGroup, name, status, type);
+  const el = document.getElementById('unit-mode-capable');
+  const modeCapable = !!el && el.checked;
+  const modeManualEl = document.getElementById('unit-mode-manual');
+  const modeManual = modeCapable && modeManualEl && modeManualEl.value === '1';
+  addUnit(currentGroup, name, status, type, modeCapable, modeManual);
 });
-
+// 勾选"支持手动/自动切换"时显示初始模式选择
+document.getElementById('unit-mode-capable').addEventListener('change', function() {
+  document.getElementById('unit-mode-manual-wrap').style.display = this.checked ? 'inline-block' : 'none';
+});
 // ========== 场景自动化模块 ==========
 let sceneEdit = { id: null, name: '', description: '', enabled: true, conditions: [], actions: [] };
 let devicesCache = null;
-
 const OP_LABELS = { '>': '大于', '>=': '大于等于', '<': '小于', '<=': '小于等于', '==': '等于', '!=': '不等于' };
 const TYPE_LABELS = { control: '控制', state: '状态', data: '数据', text: '文本' };
 const ACT_TYPE_LABELS = { control: '控制开关', data: '设置数值', text: '设置文本', scene: '执行场景' };
 const ACT_TYPE_TAGS = { control: 'background:#007bff', data: 'background:#ff9800', text: 'background:#6c757d', scene: 'background:#6f42c1' };
-
 function escHtml(s) {
   return String(s === undefined || s === null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function escQ(s) { return String(s || '').replace(/'/g, "\\'").replace(/\n/g, ' '); }
-
 // ---- 主视图切换 ----
 function hideAllPages() {
   ['group-management-page', 'group-detail-page', 'scene-list-page', 'scene-edit-page'].forEach(id => {
     document.getElementById(id).style.display = 'none';
   });
 }
-
 function showMainView(view) {
   document.getElementById('nav-tab-groups').classList.toggle('active', view === 'groups');
   document.getElementById('nav-tab-scenes').classList.toggle('active', view === 'scenes');
@@ -939,24 +1058,21 @@ function showMainView(view) {
     showScenesPage();
   }
 }
-
 function showScenesPage() {
   hideAllPages();
   document.getElementById('scene-list-page').style.display = 'block';
   document.getElementById('error-message-scenes').style.display = 'none';
   loadScenesList();
 }
-
 // ---- 场景列表 ----
 async function loadScenesList() {
   try {
-    const res = await fetch(`${api}/scenes`);
+    const res = await authFetch(`${api}/scenes`);
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg);
     const scenes = result.data || {};
     const list = Object.values(scenes).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     document.getElementById('total-scenes-count').textContent = list.length;
-
     const html = list.map(scene => `
       <tr class="${scene.enabled === false ? 'disabled' : ''}">
         <td class="col-name">${escHtml(scene.name)}</td>
@@ -980,15 +1096,14 @@ async function loadScenesList() {
     box.style.display = 'block';
   }
 }
-
 // 启用/禁用只改 enabled，需要保留原场景内容：先拉取再提交
 async function toggleSceneEnabled(sceneId, enabled) {
   try {
-    const res = await fetch(`${api}/scenes/${sceneId}`);
+    const res = await authFetch(`${api}/scenes/${sceneId}`);
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg);
     const scene = result.data;
-    const res2 = await fetch(`${api}/scenes/${sceneId}`, {
+    const res2 = await authFetch(`${api}/scenes/${sceneId}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: scene.name, description: scene.description || '', enabled, conditions: scene.conditions, actions: scene.actions })
     });
@@ -997,7 +1112,6 @@ async function toggleSceneEnabled(sceneId, enabled) {
     loadScenesList();
   } catch (e) { alert('操作失败: ' + e.message); loadScenesList(); }
 }
-
 // ---- 场景编辑器 ----
 function openSceneEditor() {
   sceneEdit = { id: null, name: '', description: '', enabled: true, conditions: [], actions: [] };
@@ -1009,10 +1123,9 @@ function openSceneEditor() {
   document.getElementById('scene-edit-page').style.display = 'block';
   renderSceneEditor();
 }
-
 async function editScene(sceneId) {
   try {
-    const res = await fetch(`${api}/scenes/${sceneId}`);
+    const res = await authFetch(`${api}/scenes/${sceneId}`);
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg);
     const s = result.data;
@@ -1026,68 +1139,58 @@ async function editScene(sceneId) {
     renderSceneEditor();
   } catch (e) { alert('加载场景失败: ' + e.message); }
 }
-
 async function deleteScene(sceneId, name) {
   if (!confirm(`确定删除场景"${name}"？`)) return;
-  const res = await fetch(`${api}/scenes/${sceneId}`, { method: 'DELETE' });
+  const res = await authFetch(`${api}/scenes/${sceneId}`, { method: 'DELETE' });
   const result = await res.json();
   if (result.code !== 200) { alert('删除失败: ' + result.msg); return; }
   loadScenesList();
 }
-
 async function triggerScene(sceneId) {
   try {
-    const res = await fetch(`${api}/scenes/${sceneId}/trigger`, { method: 'POST' });
+    const res = await authFetch(`${api}/scenes/${sceneId}/trigger`, { method: 'POST' });
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg || '触发失败');
     alert('场景已触发，动作已下发');
   } catch (e) { alert('触发失败: ' + e.message); }
 }
-
 // ---- 触发历史 ----
 function showTriggerLog() {
   const overlay = document.getElementById('trigger-log-overlay');
   overlay.style.display = 'flex';
   loadTriggerLog();
 }
-
 function closeTriggerLog() {
   document.getElementById('trigger-log-overlay').style.display = 'none';
 }
-
 async function loadTriggerLog() {
   const container = document.getElementById('trigger-log-content');
   container.innerHTML = '加载中...';
   try {
-    const res = await fetch(`${api}/scenes/trigger-log?limit=100`);
+    const res = await authFetch(`${api}/scenes/trigger-log?limit=100`);
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg);
     const logs = result.data.logs || [];
     const total = result.data.total || 0;
-
     if (logs.length === 0) {
       container.innerHTML = '<div style="color:#888;padding:20px;text-align:center;">暂无触发记录</div>';
       return;
     }
-
     const html = `<div style="color:#666;margin-bottom:8px;">共 ${total} 条记录，显示最近 ${logs.length} 条</div>` +
       logs.map(log => {
         const time = new Date(log.triggeredAt).toLocaleString('zh-CN');
         const sourceLabel = { 'auto': '自动触发', 'manual': '手动触发', 'periodic': '定时兜底' }[log.source] || log.source;
         const sourceClass = log.source === 'auto' ? '#007bff' : log.source === 'manual' ? '#28a745' : log.source === 'periodic' ? '#ffc107' : '#6c757d';
-
         const snapshotsHtml = (log.conditionSnapshot || []).map(s => {
           const icon = s.satisfied ? '✅' : '❌';
           const logicLabel = s.logic === '--' ? '' : `<span style="color:#888;margin:0 4px;">${s.logic}</span>`;
           return `<span style="display:inline-block;margin:2px 0;">${logicLabel}<span style="background:${s.satisfied?'#d4edda':'#f8d7da'};padding:2px 6px;border-radius:3px;font-size:11px;">${icon} ${escHtml(s.unitName)}: ${escHtml(s.currentValue)} ${s.operator} ${escHtml(s.conditionValue)}</span></span>`;
         }).join('');
-
         const actionsHtml = (log.actionResults || []).map(a => {
           const icon = a.ok ? '✅' : '❌';
           const detail = a.action === 'scene' ? `执行场景 ${a.sceneId}` : `${a.action}: ${escHtml(a.unitId||'')} → ${escHtml(a.value||'')}`;
           return `<div style="font-size:11px;margin:1px 0;">${icon} ${detail}</div>`;
         }).join('');
-
         return `<div style="border:1px solid #dee2e6;border-radius:6px;padding:10px;margin:8px 0;background:#fff;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <span style="font-weight:bold;font-size:14px;">${escHtml(log.sceneName)}</span>
@@ -1105,11 +1208,10 @@ async function loadTriggerLog() {
     container.innerHTML = `<div style="color:#dc3545;">加载失败: ${e.message}</div>`;
   }
 }
-
 async function clearTriggerLog() {
   if (!confirm('确定清空所有触发日志？此操作不可恢复。')) return;
   try {
-    const res = await fetch(`${api}/scenes/trigger-log`, { method: 'DELETE' });
+    const res = await authFetch(`${api}/scenes/trigger-log`, { method: 'DELETE' });
     const result = await res.json();
     if (result.code !== 200) throw new Error(result.msg);
     loadTriggerLog();
@@ -1117,7 +1219,6 @@ async function clearTriggerLog() {
     alert('清空失败: ' + e.message);
   }
 }
-
 function renderSceneEditor() {
   // 条件列表
   const condHtml = sceneEdit.conditions.map((c, i) => `
@@ -1132,7 +1233,6 @@ function renderSceneEditor() {
     </div>`).join('');
   document.getElementById('scene-conditions-list').innerHTML =
     condHtml || '<div style="color:#999;font-size:13px;padding:6px;">尚未添加条件</div>';
-
   // 动作列表
   const actHtml = sceneEdit.actions.map((a, i) => `
     <div class="act-row">
@@ -1146,7 +1246,6 @@ function renderSceneEditor() {
   document.getElementById('scene-actions-list').innerHTML =
     actHtml || '<div style="color:#999;font-size:13px;padding:6px;">尚未添加动作</div>';
 }
-
 function toggleConditionLogic(index) {
   const c = sceneEdit.conditions[index];
   c.logic = (c.logic === 'OR') ? 'AND' : 'OR';
@@ -1160,7 +1259,6 @@ function removeAction(index) {
   sceneEdit.actions.splice(index, 1);
   renderSceneEditor();
 }
-
 function editCondition(index) {
   const c = sceneEdit.conditions[index];
   const isControl = c.unitType === 'control';
@@ -1205,7 +1303,6 @@ function editCondition(index) {
     overlay.remove();
   };
 }
-
 function editAction(index) {
   const a = sceneEdit.actions[index];
   const content = document.createElement('div');
@@ -1240,7 +1337,6 @@ function editAction(index) {
     overlay.remove();
   };
 }
-
 async function saveScene() {
   sceneEdit.name = document.getElementById('scene-name').value.trim();
   sceneEdit.description = document.getElementById('scene-desc').value.trim();
@@ -1248,11 +1344,10 @@ async function saveScene() {
   if (!sceneEdit.name) { alert('请输入场景名称'); return; }
   if (sceneEdit.conditions.length === 0) { alert('请至少添加一个条件'); return; }
   if (sceneEdit.actions.length === 0) { alert('请至少添加一个执行动作'); return; }
-
   const url = sceneEdit.id ? `${api}/scenes/${sceneEdit.id}` : `${api}/scenes`;
   const method = sceneEdit.id ? 'PUT' : 'POST';
   try {
-    const res = await fetch(url, {
+    const res = await authFetch(url, {
       method, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(sceneEdit)
     });
@@ -1263,17 +1358,15 @@ async function saveScene() {
     showScenesPage();
   } catch (e) { alert('保存失败: ' + e.message); }
 }
-
 // ---- 设备数据加载（选择器共用） ----
 async function loadDevicesForPicker() {
   if (devicesCache) return devicesCache;
-  const res = await fetch(`${api}/devices`);
+  const res = await authFetch(`${api}/devices`);
   const result = await res.json();
   if (result.code !== 200) throw new Error(result.msg);
   devicesCache = result.data;
   return devicesCache;
 }
-
 // ---- 通用弹窗 ----
 function openModal(title, contentNode) {
   const overlay = document.createElement('div');
@@ -1297,14 +1390,12 @@ function openModal(title, contentNode) {
   document.body.appendChild(overlay);
   return overlay;
 }
-
 // 构建设备组-单元列表（供条件/动作选择器使用）
 function buildGroupUnitList(devices, opts) {
   // opts: { selected: Set, multi: bool, filterType: string, onToggle: fn }
   const wrap = document.createElement('div');
   const locations = ['全部位置'];
   Object.values(devices).forEach(g => { if (g.location && !locations.includes(g.location)) locations.push(g.location); });
-
   const filterBar = document.createElement('div');
   filterBar.className = 'picker-filter';
   filterBar.innerHTML = `
@@ -1317,11 +1408,9 @@ function buildGroupUnitList(devices, opts) {
       <option value="text">文本类(text)</option>
     </select>`;
   wrap.appendChild(filterBar);
-
   const listBox = document.createElement('div');
   listBox.className = 'picker-groups';
   wrap.appendChild(listBox);
-
   function render() {
     const loc = wrap.querySelector('#picker-filter-location').value;
     const type = wrap.querySelector('#picker-filter-type').value;
@@ -1329,9 +1418,9 @@ function buildGroupUnitList(devices, opts) {
     Object.entries(devices).forEach(([groupName, group]) => {
       if (groupName === 'lastUpdated' || !group || !Array.isArray(group.units)) return;
       if (loc !== '全部位置' && group.location !== loc) return;
-      const units = group.units.filter(u => !type || u.type === type);
+      // 排除 heartbeat 系统单元（不参与场景自动化）
+      const units = group.units.filter(u => (u && u.type !== 'heartbeat') && (!type || u.type === type));
       if (units.length === 0) return;
-
       const groupDiv = document.createElement('div');
       const header = document.createElement('div');
       header.className = 'group-header';
@@ -1345,7 +1434,6 @@ function buildGroupUnitList(devices, opts) {
         ${group.lowPower ? '<span style="font-size:11px;color:#fff;background:#ff9800;padding:1px 6px;border-radius:3px;margin-left:5px;">低功耗</span>' : ''}
         <span style="float:right;color:#999;">▸</span>`;
       groupDiv.appendChild(header);
-
       units.forEach(u => {
         const row = document.createElement('div');
         row.className = 'picker-unit' + (opts.selected.has(u.id) ? ' checked' : '');
@@ -1374,16 +1462,13 @@ function buildGroupUnitList(devices, opts) {
   render();
   return wrap;
 }
-
 // ---- 条件选择器 ----
 async function openConditionPicker() {
   let devices;
   try { devices = await loadDevicesForPicker(); }
   catch (e) { alert('加载设备列表失败: ' + e.message); return; }
-
   const selected = new Map(); // unitId -> unit
   const content = document.createElement('div');
-
   const list = buildGroupUnitList(devices, {
     multi: true,
     selected: new Set(),
@@ -1394,11 +1479,9 @@ async function openConditionPicker() {
     }
   });
   content.appendChild(list);
-
   const bottom = document.createElement('div');
   bottom.className = 'picker-bottom';
   content.appendChild(bottom);
-
   function renderBottom() {
     const units = [...selected.values()];
     const hasControl = units.some(u => u.type === 'control');
@@ -1447,22 +1530,18 @@ async function openConditionPicker() {
   renderBottom();
   const overlay = openModal('添加条件（可多选设备单元）', content);
 }
-
 // ---- 动作选择器 ----
 async function openActionPicker() {
   let devices;
   try { devices = await loadDevicesForPicker(); }
   catch (e) { alert('加载设备列表失败: ' + e.message); return; }
-
   let scenes = [];
   try {
-    const res = await fetch(`${api}/scenes`);
+    const res = await authFetch(`${api}/scenes`);
     const result = await res.json();
     if (result.code === 200) scenes = Object.values(result.data || {}).filter(s => s.id !== sceneEdit.id);
   } catch (e) { /* 场景列表可选，失败忽略 */ }
-
   const content = document.createElement('div');
-
   // 动作类型选择
   const typeBar = document.createElement('div');
   typeBar.className = 'picker-filter';
@@ -1472,19 +1551,15 @@ async function openActionPicker() {
     <label style="flex:1;min-width:140px;"><input type="radio" name="act-type" value="text" style="width:auto;"> 设置文本(text)</label>
     <label style="flex:1;min-width:140px;"><input type="radio" name="act-type" value="scene" style="width:auto;"> 执行场景</label>`;
   content.appendChild(typeBar);
-
   const bodyBox = document.createElement('div');
   content.appendChild(bodyBox);
-
   function currentType() {
   const checked = typeBar.querySelector('input[name="act-type"]:checked');
   return checked ? checked.value : 'control';
 }
-
   function render() {
     const type = currentType();
     bodyBox.innerHTML = '';
-
     if (type === 'scene') {
       const listBox = document.createElement('div');
       listBox.className = 'picker-groups';
@@ -1503,7 +1578,6 @@ async function openActionPicker() {
         listBox.appendChild(row);
       });
       bodyBox.appendChild(listBox);
-
       const bottom = document.createElement('div');
       bottom.className = 'picker-bottom';
       bottom.innerHTML = '<button class="btn btn-primary" style="width:100%;">添加动作</button>';
@@ -1523,7 +1597,6 @@ async function openActionPicker() {
       bodyBox.appendChild(bottom);
       return;
     }
-
     // 设备类动作：control/data/text 过滤单元
     const selected = new Map();
     const filterType = type === 'control' ? 'control' : type; // data/text 对应同名单元类型
@@ -1547,11 +1620,9 @@ async function openActionPicker() {
       sel.dispatchEvent(new Event('change'));
     }, 0);
     bodyBox.appendChild(list);
-
     const bottom = document.createElement('div');
     bottom.className = 'picker-bottom';
     bodyBox.appendChild(bottom);
-
     function renderBottom() {
       const unit = [...selected.values()][0];
       if (!unit) {
@@ -1581,17 +1652,21 @@ async function openActionPicker() {
     }
     renderBottom();
   }
-
   typeBar.querySelectorAll('input[name="act-type"]').forEach(r => r.onchange = render);
   render();
   const overlay = openModal('添加执行动作', content);
 }
-
 // 初始化页面
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', async function() {
+  const autoAuthed = await checkAuthConfig();
+  if (autoAuthed) {
+    document.getElementById('login-page').style.display = 'none';
+    document.getElementById('main-content').style.display = 'block';
+  }
   showGroupManagementPage();
 });
 </script>
+</div><!-- /main-content -->
 <!-- 触发日志弹窗 -->
 <div id="trigger-log-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
   <div class="card modal-lg" style="max-height:80vh;overflow-y:auto;margin:0;">

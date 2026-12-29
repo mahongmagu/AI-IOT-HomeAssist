@@ -1,18 +1,44 @@
 {
-    // Use IntelliSense to learn about possible attributes.
-    // Hover to view descriptions of existing attributes.
-    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
     "version": "0.2.0",
     "configurations": [
-        
         {
             "type": "node",
             "request": "launch",
-            "name": "Launch Program",
+            "name": "AI-CTL-server (控制服务)",
             "skipFiles": [
                 "<node_internals>/**"
             ],
-            "program": "${workspaceFolder}\\server-control-tcp.js"
+            "program": "${workspaceFolder}\\server-control-tcp.js",
+            "args": [
+                "--mqtt-user", "<your-user-ID>",
+                "--mqtt-pass", "<your-Password>"
+            ]
+        },
+        {
+            "type": "node",
+            "request": "launch",
+            "name": "AI-STA-server (状态服务)",
+            "skipFiles": [
+                "<node_internals>/**"
+            ],
+            "program": "${workspaceFolder}\\server-status-ws.js",
+            "args": [
+                "--mqtt-user", "<your-user-ID>",
+                "--mqtt-pass", "<your-Password>"
+            ]
+        },
+        {
+            "type": "node",
+            "request": "launch",
+            "name": "AI-CFG-server (配置服务)",
+            "skipFiles": [
+                "<node_internals>/**"
+            ],
+            "program": "${workspaceFolder}\\server-config.js",
+            "args": [
+                "--mqtt-user", "<your-user-ID>",
+                "--mqtt-pass", "<your-Password>"
+            ]
         }
     ]
 }

@@ -1,574 +1,190 @@
-4. # IoT Web AI 项目文档
-   
-   ---
-   
-   ## 一、架构和功能说明
-   
-   ### 1.1 系统架构
-   
-   #### 1.1.1 整体架构图
-   
-   ```
-   ┌─────────────────────────────────────────────────────────────────────────┐
-   │                        系统架构                                        │
-   ├─────────────────────────────────────────────────────────────────────────┤
-   │                                                                         │
-   │   ┌─────────────────┐      ┌─────────────────┐      ┌───────────────┐   │
-   │   │   前端页面      │──────│   控制服务       │──────│   MQTT服务器  │   │
-   │   │   index.html    │      │ server-control- │      │    EMQX       │   │
-   │   │   config.html   │      │   tcp.js        │      │ 192.168.1.40 │   │
-   │   └────────┬────────┘      └────────┬────────┘      └───────┬───────┘   │
-   │            │                        │                        │          │
-   │            │ WebSocket              │ MQTT TCP               │ MQTT     │
-   │            ↓                        ↓                        ↓          │
-   │   ┌───────────────────────────────────────────────────────────────────┐ │
-   │   │                    状态服务 (server-status-ws.js)                 │ │
-   │   │                  监听端口: 8084                                   │ │
-   │   │                  IP: 192.168.1.40                               │ │
-   │   └───────────────────────────────────────────────────────────────────┘ │
-   │                                                                         │
-   └─────────────────────────────────────────────────────────────────────────┘
-   ```
-   
-   #### 1.1.2 服务组件
-   
-   | 服务     | 文件                    | 端口 | 功能                 |
-   | -------- | ----------------------- | ---- | -------------------- |
-   | 配置服务 | `server-config.js`      | 6001 | 设备配置管理（CRUD） |
-   | 控制服务 | `server-control-tcp.js` | 6002 | MQTT控制指令下发     |
-   | 状态服务 | `server-status-ws.js`   | 8084 | WebSocket状态推送    |
-   
-   #### 1.1.3 数据流
-   
-   ```
-   用户操作 → 前端页面 → 控制服务 → MQTT服务器 → 设备端
-                                             ↓
-                                       状态上报 → MQTT服务器 → 状态服务 → 前端页面
-   ```
-   
-   ### 1.2 核心功能
-   
-   #### 1.2.1 设备管理
-   
-   | 功能         | 说明                                     |
-   | ------------ | ---------------------------------------- |
-   | 设备组管理   | 创建、编辑、删除设备组                   |
-   | 设备单元管理 | 添加、编辑、删除设备单元                 |
-   | 自动ID生成   | 设备组和单元ID自动生成（支持中文转拼音） |
-   | 位置字段     | 设备组支持可选位置字段                   |
-   
-   #### 1.2.2 设备控制
-   
-   | 设备类型 | 控制方式       | 说明       |
-   | -------- | -------------- | ---------- |
-   | control  | ON/OFF下拉选择 | 控制型设备 |
-   | state    | 文本输入       | 状态型设备 |
-   | text     | 文本编辑       | 文本型设备 |
-   | data     | 数值编辑       | 数据型设备 |
-   
-   #### 1.2.3 实时状态同步
-   
-   - **WebSocket实时推送**：状态变化即时更新
-   - **MQTT主题订阅**：支持 state/textsetting/datasetting 主题
-   - **初始状态加载**：连接建立时同步所有设备状态
-   
-   #### 1.2.4 AI指令解析
-   
-   - **基础AI接口**：`POST /api/ai`
-   - **高级AI接口**：`POST /api/ai-advanced`
-   - **指令格式**：自然语言指令（如"打开插座1"）
-   
-   ### 1.3 MQTT主题设计
-   
-   | 主题格式                          | 用途     | 说明          |
-   | --------------------------------- | -------- | ------------- |
-   | `iot/device/{unitId}/control`     | 控制指令 | 服务端→设备端 |
-   | `iot/device/{unitId}/state`       | 状态上报 | 设备端→服务端 |
-   | `iot/device/{unitId}/textsetting` | 文本设置 | 双向          |
-   | `iot/device/{unitId}/datasetting` | 数据设置 | 双向          |
-   
-   ---
-   
-   ## 二、安装部署和操作
-   
-   ### 2.1 环境要求
-   
-   | 项目        | 要求                |
-   | ----------- | ------------------- |
-   | Node.js     | >= 14.0.0           |
-   | npm         | >= 6.0.0            |
-   | MQTT Broker | EMQX 4.x 或兼容服务 |
-   
-   ### 2.2 安装步骤
-   
-   #### 2.2.1 克隆项目
-   
-   ```bash
-   git clone <repository-url>
-   cd iot-web-ai
-   ```
-   
-   #### 2.2.2 安装依赖
-   
-   ```bash
-   npm install
-   npm install pinyin  # 拼音转换库
-   ```
-   
-   #### 2.2.3 配置环境变量
-   
-   根据实际网络和主机配置修改 `.env` 文件：
-   
-   ```env
-   # 服务器配置
-   SERVER_IP=192.168.1.149
-   WS_PORT=8084
-   
-   # MQTT服务器配置
-   MQTT_EXTERNAL_WS_SERVER=ws://192.168.1.40:8083/mqtt
-   MQTT_INTERNAL_SERVER=mqtt://192.168.1.40:1883
-   MQTT_TOPIC_PREFIX=iot/device
-   MQTT_USERNAME=xx
-   MQTT_PASSWORD=XXXXXX
-   
-   # 服务端口配置
-   CONFIG_SERVICE_PORT=6001
-   CONTROL_SERVICE_PORT=6002
-   ```
-   
-   ### 2.3 启动服务
-   
-   #### 2.3.1 启动配置服务
-   
-   ```bash
-   npm run config
-   # 输出示例：
-   # 配置服务启动：http://192.168.1.149:6001
-   ```
-   
-   #### 2.3.2 启动控制服务
-   
-   ```bash
-   npm run start
-   # 输出示例：
-   # 控制服务启动：http://192.168.1.40:6002
-   # MQTT TCP控制客户端（内网）连接成功
-   ```
-   
-   #### 2.3.3 启动状态服务
-   
-   ```bash
-   npm run status
-   # 输出示例：
-   # WebSocket状态服务（外网）启动: ws://192.168.1.40:8084
-   # MQTT WebSocket状态客户端（外网）连接成功
-   ```
-   
-   ### 2.4 访问方式
-   
-   | 服务         | URL                                   |
-   | ------------ | ------------------------------------- |
-   | 设备控制页面 | `http://<server-ip>:6002/index.html`  |
-   | 配置管理页面 | `http://<server-ip>:6001/config.html` |
-   
-   ### 2.5 设备端配置
-   
-   #### 2.5.1 订阅主题
-   
-   设备端需要订阅以下主题：
-   
-   ```bash
-   # 控制指令
-   iot/device/+/control
-   
-   # 文本设置
-   iot/device/+/textsetting
-   
-   # 数据设置
-   iot/device/+/datasetting
-   ```
-   
-   #### 2.5.2 状态上报
-   
-   设备执行操作后，需要上报状态到：
-   
-   ```bash
-   iot/device/{unitId}/state
-   ```
-   
-   ---
-   
-   ## 三、测试步骤和内容
-   
-   ### 3.1 功能测试
-   
-   #### 3.1.1 设备组管理测试
-   
-   | 测试项         | 步骤                               | 预期结果                   |
-   | -------------- | ---------------------------------- | -------------------------- |
-   | 创建设备组     | 填写名称、显示名称、位置、设备单元 | 设备组创建成功，ID自动生成 |
-   | 编辑设备组     | 修改名称、显示名称、位置           | 修改成功，设备组信息更新   |
-   | 删除设备组     | 点击删除按钮                       | 设备组删除成功             |
-   | 查看设备组列表 | 访问配置页面                       | 显示所有设备组             |
-   
-   #### 3.1.2 设备单元管理测试
-   
-   | 测试项       | 步骤                     | 预期结果                 |
-   | ------------ | ------------------------ | ------------------------ |
-   | 添加设备单元 | 选择类型、填写名称、状态 | 单元添加成功，ID自动生成 |
-   | 编辑设备单元 | 修改类型、名称、状态     | 修改成功                 |
-   | 删除设备单元 | 点击删除按钮             | 单元删除成功             |
-   
-   #### 3.1.3 设备控制测试
-   
-   | 测试项     | 步骤                       | 预期结果                       |
-   | ---------- | -------------------------- | ------------------------------ |
-   | 控制型设备 | 点击打开/关闭按钮          | MQTT消息发送成功，设备状态变化 |
-   | 文本型设备 | 点击编辑文本按钮，输入文本 | textsetting消息发送成功        |
-   | 数据型设备 | 点击编辑数值按钮，输入数字 | datasetting消息发送成功        |
-   | 状态型设备 | 点击查询状态按钮           | 状态刷新                       |
-   
-   #### 3.1.4 AI指令测试
-   
-   | 测试项     | 步骤            | 预期结果               |
-   | ---------- | --------------- | ---------------------- |
-   | 基础AI接口 | 发送"打开插座1" | 指令解析成功，设备打开 |
-   | 高级AI接口 | 发送复杂指令    | 多个设备操作执行成功   |
-   
-   ### 3.2 接口测试
-   
-   #### 3.2.1 设备组接口
-   
-   | 接口                  | 方法   | 测试数据                                                     | 预期结果       |
-   | --------------------- | ------ | ------------------------------------------------------------ | -------------- |
-   | `/api/devices`        | GET    | -                                                            | 返回所有设备组 |
-   | `/api/devices`        | POST   | `{"name":"test","displayName":"测试","location":"测试位置","units":[]}` | 创建成功       |
-   | `/api/devices/{name}` | GET    | 设备组名称                                                   | 返回设备组详情 |
-   | `/api/devices/{name}` | PUT    | 修改数据                                                     | 修改成功       |
-   | `/api/devices/{name}` | DELETE | 设备组名称                                                   | 删除成功       |
-   
-   #### 3.2.2 设备单元接口
-   
-   | 接口                                      | 方法   | 测试数据                                              | 预期结果 |
-   | ----------------------------------------- | ------ | ----------------------------------------------------- | -------- |
-   | `/api/devices/{groupName}/units`          | POST   | `{"name":"测试单元","type":"control","status":"OFF"}` | 添加成功 |
-   | `/api/devices/{groupName}/units/{unitId}` | PUT    | 修改数据                                              | 修改成功 |
-   | `/api/devices/{groupName}/units/{unitId}` | DELETE | 单元ID                                                | 删除成功 |
-   
-   #### 3.2.3 控制接口
-   
-   | 接口                | 方法 | 测试数据                            | 预期结果         |
-   | ------------------- | ---- | ----------------------------------- | ---------------- |
-   | `/api/control-slot` | POST | `{"slot":"unit-id","cmd":"ON"}`     | 控制指令发送成功 |
-   | `/api/set-text`     | POST | `{"slot":"unit-id","value":"test"}` | 文本设置成功     |
-   | `/api/set-data`     | POST | `{"slot":"unit-id","value":100}`    | 数据设置成功     |
-   
-   ### 3.3 状态同步测试
-   
-   #### 3.3.1 WebSocket连接测试
-   
-   | 测试项   | 步骤             | 预期结果             |
-   | -------- | ---------------- | -------------------- |
-   | 连接建立 | 打开设备控制页面 | 状态连接显示"已连接" |
-   | 状态推送 | 设备上报状态变化 | 页面实时更新显示     |
-   | 连接断开 | 停止状态服务     | 状态连接显示"未连接" |
-   
-   #### 3.3.2 MQTT消息测试
-   
-   使用MQTT客户端测试：
-   
-   ```bash
-   # 订阅状态主题
-   mqtt sub -t "iot/device/+/state" -h 192.168.1.40 -p 1883
-   
-   # 发布测试消息
-   mqtt pub -t "iot/device/test-unit/state" -m "ON" -h 192.168.1.40 -p 1883
-   
-   # 预期：前端页面显示设备状态变为ON
-   ```
-   
-   ### 3.4 性能测试
-   
-   | 测试项   | 方法                  | 指标              |
-   | -------- | --------------------- | ----------------- |
-   | 并发连接 | 模拟多个WebSocket连接 | 支持100+并发      |
-   | 消息延迟 | 发送指令到状态更新    | < 500ms           |
-   | 设备数量 | 创建大量设备组和单元  | 支持1000+设备单元 |
-   
-   ---
-   
-   ## 四、优化建议
-   
-   ### 4.1 架构优化
-   
-   #### 4.1.1 服务分离
-   
-   **现状**：三个服务独立运行，需要手动启动
-   
-   **建议**：使用 Docker Compose 编排服务，一键启动
-   
-   ```yaml
-   # docker-compose.yml
-   version: '3'
-   services:
-     config-service:
-       build: .
-       command: npm run config
-       ports:
-         - "6001:6001"
-     
-     control-service:
-       build: .
-       command: npm run start
-       ports:
-         - "6002:6002"
-     
-     status-service:
-       build: .
-       command: npm run status
-       ports:
-         - "8084:8084"
-   
-     emqx:
-       image: emqx/emqx:4.4
-       ports:
-         - "1883:1883"
-         - "8083:8083"
-         - "8084:8084"
-   ```
-   
-   #### 4.1.2 数据库集成
-   
-   **现状**：使用 JSON 文件存储配置
-   
-   **建议**：集成 SQLite 或 MongoDB，支持更复杂的查询和事务
-   
-   ```javascript
-   // 使用 SQLite 示例
-   const sqlite3 = require('sqlite3').verbose();
-   const db = new sqlite3.Database('devices.db');
-   
-   db.run(`CREATE TABLE IF NOT EXISTS device_groups (
-     id TEXT PRIMARY KEY,
-     name TEXT,
-     displayName TEXT,
-     location TEXT,
-     createdAt TEXT
-   )`);
-   ```
-   
-   ### 4.2 功能优化
-   
-   #### 4.2.1 用户认证
-   
-   **现状**：无用户认证机制
-   
-   **建议**：添加 JWT 认证，保护 API 接口
-   
-   ```javascript
-   // JWT 中间件
-   function authenticateToken(req, res, next) {
-     const authHeader = req.headers['authorization'];
-     const token = authHeader && authHeader.split(' ')[1];
-     
-     if (!token) return res.sendStatus(401);
-     
-     jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
-       if (err) return res.sendStatus(403);
-       req.user = user;
-       next();
-     });
-   }
-   ```
-   
-   #### 4.2.2 操作日志
-   
-   **现状**：基本日志记录
-   
-   **建议**：完善操作日志系统，记录所有设备操作
-   
-   ```javascript
-   // 操作日志结构
-   {
-     timestamp: Date,
-     operator: String,
-     action: String,
-     target: String,
-     before: Object,
-     after: Object,
-     result: String
-   }
-   ```
-   
-   #### 4.2.3 设备发现
-   
-   **现状**：手动添加设备
-   
-   **建议**：支持 MQTT 自动发现协议，设备自动注册
-   
-   ```javascript
-   // 设备发现主题
-   mqttClient.subscribe('iot/device/discovery', (err) => {
-     // 处理设备发现消息
-   });
-   ```
-   
-   ### 4.3 性能优化
-   
-   #### 4.3.1 缓存优化
-   
-   **现状**：内存缓存，重启后失效
-   
-   **建议**：使用 Redis 作为分布式缓存
-   
-   ```javascript
-   const redis = require('redis');
-   const client = redis.createClient();
-   
-   // 缓存设备配置
-   await client.set('devices', JSON.stringify(devices));
-   ```
-   
-   #### 4.3.2 消息队列
-   
-   **现状**：同步处理消息
-   
-   **建议**：使用消息队列异步处理，提高吞吐量
-   
-   ```javascript
-   // 使用 Bull 队列
-   const Queue = require('bull');
-   const controlQueue = new Queue('control');
-   
-   controlQueue.process(async (job) => {
-     await sendMqttControl(job.data.cmd, job.data.unitId);
-   });
-   ```
-   
-   ### 4.4 安全性优化
-   
-   #### 4.4.1 输入验证
-   
-   **现状**：基本验证
-   
-   **建议**：使用 Joi 进行严格的输入验证
-   
-   ```javascript
-   const Joi = require('joi');
-   
-   const schema = Joi.object({
-     name: Joi.string().required(),
-     displayName: Joi.string().required(),
-     location: Joi.string(),
-     units: Joi.array().items(Joi.object({
-       name: Joi.string().required(),
-       type: Joi.string().valid('control', 'state', 'text', 'data').required(),
-       status: Joi.string().required()
-     }))
-   });
-   ```
-   
-   #### 4.4.2 HTTPS支持
-   
-   **现状**：HTTP 协议
-   
-   **建议**：配置 HTTPS，使用 Let's Encrypt 证书
-   
-   ```javascript
-   const https = require('https');
-   const fs = require('fs');
-   
-   const options = {
-     key: fs.readFileSync('server.key'),
-     cert: fs.readFileSync('server.cert')
-   };
-   
-   https.createServer(options, app).listen(443);
-   ```
-   
-   ### 4.5 监控和告警
-   
-   #### 4.5.1 健康检查
-   
-   **建议**：添加健康检查接口
-   
-   ```javascript
-   app.get('/health', (req, res) => {
-     res.json({
-       status: 'healthy',
-       timestamp: new Date().toISOString(),
-       mqttConnected: mqttConnected,
-       wsClients: wsClients.size
-     });
-   });
-   ```
-   
-   #### 4.5.2 告警机制
-   
-   **建议**：配置告警规则，异常情况通知
-   
-   ```javascript
-   // 设备离线告警
-   function checkDeviceOffline(deviceId, lastOnline) {
-     const offlineMinutes = (Date.now() - lastOnline) / 60000;
-     if (offlineMinutes > 5) {
-       sendAlert(`设备 ${deviceId} 离线超过5分钟`);
-     }
-   }
-   ```
-   
-   ---
-   
-   ## 五、附录
-   
-   ### 5.1 文件结构
-   
-   ```
-   iot-web-ai/v8/
-   ├── .env                    # 环境变量配置
-   ├── package.json            # 项目依赖
-   ├── data-manager.js         # 数据持久化管理
-   ├── devices.json            # 设备配置文件
-   ├── server-config.js        # 配置服务
-   ├── server-control-tcp.js   # 控制服务
-   ├── server-status-ws.js     # 状态服务
-   ├── index.html              # 设备控制页面
-   └── config.html             # 配置管理页面
-   ```
-   
-   ### 5.2 设备数据结构
-   
-   ```json
-   {
-     "设备组名称": {
-       "name": "设备组名称",
-       "displayName": "显示名称",
-       "id": "设备组ID",
-       "location": "位置",
-       "units": [
-         {
-           "id": "设备单元ID",
-           "name": "设备单元名称",
-           "type": "control|state|text|data",
-           "status": "状态值"
-         }
-       ]
-     }
-   }
-   ```
-   
-   ### 5.3 常见问题
-   
-   | 问题                         | 原因                | 解决方案                           |
-   | ---------------------------- | ------------------- | ---------------------------------- |
-   | 状态连接显示"未知"           | WebSocket连接未建立 | 检查状态服务是否启动，端口是否正确 |
-   | MQTT消息发送成功但设备无响应 | 设备未订阅对应主题  | 检查设备端订阅配置                 |
-   | 配置文件加载失败             | JSON语法错误        | 检查devices.json格式               |
-   | 端口冲突                     | 端口被占用          | 修改.env中的端口配置               |
-   
-   ---
-   
-   **文档版本**: v1.0  
-   **生成日期**: 2026-05-07  
-   **项目版本**: IoT Web AI v2.2.1
-           
+# AI-IOT-HomeAssist
+
+AI-IOT-HomeAssist 是基于 AI 控制的智能控制系统，可广泛应用于 IoT、智能家居控制等场景。依托后端 AI 智能体（Ollama LLM + 规则引擎兜底），实现自然语言 / 语音指令控制设备、定时任务、场景自动化，支持 H5、鸿蒙、Android 多端客户端与 ESP8266/ESP32 固件设备接入。
+
+- 服务端：Node.js（Express + MQTT + WebSocket），EMQX 作为 MQTT Broker
+- AI 推理：Ollama（默认模型 `qwen2.5:1.5b`，`AI_MODEL` 可配），所有 LLM 输出经服务端规则校验兜底
+- 客户端：H5 前端、鸿蒙 App（ArkTS，全功能版 / lite 版）、Android App（Kotlin + Compose）
+- 语音入口：小爱音箱（经 Home Assistant + 自定义 API 集成）
+- 设备端：ESP8266/ESP32 Arduino 固件（含低功耗 DeepSleep、常驻在线、自动控制等类型）
+
+---
+
+## 一、目录结构
+
+```
+AI-IOT-HomeAssist/
+├── iot-web-ai/                    # 服务端及 H5 前端
+│   └── v/                         # 当前版本（历史版本 v8~v11 为快照备份）
+│       ├── server-control-tcp.js  # 控制服务（AI 解析、定时任务、OTA、场景引擎）
+│       ├── server-status-ws.js    # 状态服务（WebSocket 实时推送、离线检测）
+│       ├── server-config.js       # 配置服务（设备 CRUD、静态资源、场景 CRUD）
+│       ├── server-auto.js         # 场景自动化引擎
+│       ├── data-manager.js        # devices.json 数据管理
+│       ├── auth.js                # 统一认证模块（MQTT 凭据、Token、中间件）
+│       ├── index.html             # H5 控制前端
+│       ├── config.html            # H5 设备管理前端
+│       ├── devices.json           # 设备定义数据
+│       ├── OTA/                   # 各设备固件存放目录（HTTP OTA 自动升级）
+│       └── docs/                  # 部署、架构、API、场景、离线检测等文档
+├── HarmonyOS-ArkTS/               # 华为鸿蒙手机端 App
+│   ├── v/                         # 全版本 App「AI智家」（含设备/单元管理、场景自动化、拖动排序）
+│   └── lite-v/                    # lite 版 App「智家」（不含设备管理功能）
+├── Android/
+│   └── lite-v-android/            # Android App（Kotlin + Jetpack Compose，对齐 lite 版功能）
+├── ESP/                           # ESP8266/ESP32 设备控制固件（Arduino）
+├── xiaoai/                        # 小爱音箱集成文档（Home Assistant + 自定义 API）
+└── Mobile App.mp4                 # 移动端 App 演示视频
+```
+
+> 每个模块目录下的 `docs/` 目录有相关文档（ESP 固件文档在对应固件代码目录下）。
+
+---
+
+## 二、系统架构
+
+```
+ H5 前端 / 鸿蒙 App / Android App        ESP 设备（AC01/wdj/ktd/sdj/yugang...）
+        │ HTTP / WebSocket                       │ MQTT
+        ↓                                       ↓
+ ┌─────────────────────────────────────────────────────┐
+ │                 服务端 (Node.js)                     │
+ │   配置服务 server-config.js      端口 3001            │
+ │   控制服务 server-control-tcp.js 端口 3002（含 OTA）   │
+ │   状态服务 server-status-ws.js   端口 8090（WebSocket）│
+ │   统一认证 auth.js + 场景引擎 server-auto.js          │
+ └──────────────────────┬──────────────────────────────┘
+                        │ MQTT (TCP 1883 / WS 8083)
+                        ↓
+              EMQX MQTT Broker
+   主题: iot/device/{unitId}/control | state | datasetting
+        | textsetting | mode | heartbeat
+```
+
+详细架构与功能说明见：[IoT智能控制系统架构及功能.md](./iot-web-ai/v/docs/IoT智能控制系统架构及功能.md)
+
+### 核心能力
+
+| 能力 | 说明 |
+| --- | --- |
+| 设备管理 | 设备组 / 设备单元 CRUD，四种单元类型（control 控制 / state 状态 / data 数据 / text 文本），自动 ID 生成（支持中文转拼音），自定义图标 |
+| 设备控制 | ON/OFF/QUERY/AUTO/MANUAL/OTA 指令，手动/自动模式切换（modeCapable + mode 真值以设备端上报为准） |
+| 实时状态 | WebSocket 实时推送，状态值类型保留（JSON.parse），设备状态即时同步 |
+| 离线检测 | V12 起全设备统一以 heartbeat 心跳为唯一离线信号源，低功耗设备按唤醒周期倍率（默认 3 倍）判定 |
+| 低功耗设备 | lowPower 标记 + DeepSleep 定时唤醒，控制指令 retained 发布，唤醒后接收并清除 |
+| 定时任务 | 一次性 / 每天 / 每周 / 间隔任务，支持启用禁用，服务端持久化（schedules.json） |
+| 场景自动化 | "条件（AND/OR 链式组合，6 种操作符）满足时执行动作"的自动化规则，支持手动触发 + 自动评估 |
+| AI 自然语言控制 | "打开电视"、"每周 135 早 9 点珊瑚缸供氧" 等自然语言即时控制与定时任务创建，LLM + 规则双通道解析 |
+| OTA 自动升级 | 每设备独立固件目录（OTA/{设备组ID}/firmware.bin + version），HTTP 版本检查自动下载升级 |
+| 统一认证 | auth.js 集中管理 MQTT 凭据、Token 签发与认证中间件，三服务共享 |
+
+---
+
+## 三、安装部署
+
+### 1. 服务端（iot-web-ai/v）
+
+详细步骤见：[IoT智能控制系统服务启动文档.md](./iot-web-ai/v/docs/IoT智能控制系统服务启动文档.md)
+
+```bash
+cd iot-web-ai/v
+npm install
+
+# 配置环境变量
+cp .env.example .env
+# 编辑 .env：MQTT_INTERNAL_SERVER / MQTT_USERNAME / MQTT_PASSWORD /
+#          CONFIG_SERVICE_PORT(3001) / CONTROL_SERVICE_PORT(3002) / WS_PORT(8090)
+
+# 开发模式（concurrently 同时启动三服务）
+npm run home-assistant-AI
+
+# 生产模式（PM2）
+pm2 start ecosystem.config.js    # AI-CTL-server / AI-STA-server / AI-CFG-server
+```
+
+依赖服务：MQTT Broker（EMQX，TCP 1883 / WS 8083）、Ollama AI 推理服务（可选，默认 `qwen2.5:1.5b`）。
+
+### 2. 鸿蒙 App
+
+- 全功能版「AI智家」：DevEco Studio 打开 `HarmonyOS-ArkTS/v` 编译安装（含设备管理、单元管理、场景自动化）
+- lite 版「智家」：DevEco Studio 打开 `HarmonyOS-ArkTS/lite-v` 编译安装（不含设备管理功能）
+- App 内配置服务器地址 + 控制服务端口（3002）即可连接，其余端口连接后自动发现
+
+### 3. Android App
+
+Android Studio 打开 `Android/lite-v-android`，`gradlew assembleDebug` 构建 APK 安装。技术栈：Kotlin + Jetpack Compose（Material 3），最低 Android 8.0（API 26）。
+
+### 4. ESP 固件
+
+Arduino IDE / arduino-cli 编译烧录（需安装 ESP8266WiFi、PubSubClient、WiFiManager 库），各固件目录内含设计文档与接线说明。固件 OTA：将 `firmware.bin` + `version` 文件放入服务端 `iot-web-ai/v/OTA/{设备组ID}/` 目录，设备自动检查并升级。
+
+### 5. 小爱音箱语音集成
+
+参照 [小爱音箱 + Home Assistant (HA) + 自定义API 完整集成文档.md](./xiaoai/小爱音箱%20+%20Home%20Assistant%20(HA)%20+%20自定义API%20完整集成文档.md)，通过 HA（Xiaomi MIoT 集成）同步小爱语音文字，经 shell_command 转发到本系统 AI 接口实现语音控制。
+
+---
+
+## 四、简明操作步骤
+
+### 设备管理
+
+1. 浏览器访问设备管理端：`http://<服务器IP>:3001`（端口在 `.env` 的 `CONFIG_SERVICE_PORT` 配置）
+2. 输入设备名称（英文）、显示名称（中文）、位置，点击"添加设备组"
+3. 点击设备组进入单元定义，输入名称、类型，点击"添加设备单元"
+
+设备单元类型：
+
+| 类型 | 用途 | 示例 |
+| --- | --- | --- |
+| control 控制型 | 开关设备，状态 ON/OFF | 电视开关、灯 |
+| data 数据型 | 接收数值数据 | 温度值、烟雾浓度 |
+| state 状态型 | 作为条件参与控制 | 温度超过 30 度打开空调 |
+| text 文本型 | 文本编辑 | 天气为晴天时执行动作 |
+
+### 设备控制（H5）
+
+浏览器访问控制端：`http://<服务器IP>:3002`（端口在 `.env` 的 `CONTROL_SERVICE_PORT` 配置）。
+
+- 颜色语义：黑色=全关（OFF）、灰色=离线、绿色=全开（ON）、橘色=部分开启
+- 点击设备组左上角开关：整组开关；点击设备组：进入单元级控制
+- 长按设备组图标：设置定时任务（以天、周、重复周期或一次性方式自动控制），任务支持启用/禁用、修改、删除
+
+### AI 自然语言控制
+
+在 AI 控制输入框输入自然语言，例如：
+
+- 即时控制："打开电视"、"关闭扫地机"、"打开客厅灯"、"打开电视和灯"
+- 定时任务："每天早八点打开鲤鱼喂食"、"每周 135 早 9 点珊瑚缸供氧"、"每周 2、6 上午 10 点打开扫地机"
+
+系统自动识别定时关键词并路由到定时任务解析（LLM 解析失败时规则引擎兜底），支持设备组优先级匹配与多目标定时任务。
+
+### 移动端控制
+
+演示视频：[Mobile App.mp4](./Mobile%20App.mp4)
+
+---
+
+## 五、ESP 固件清单
+
+| 固件目录 | 设备 | 说明 |
+| --- | --- | --- |
+| `ESP12_IoT_wdj` | 低功耗温度计 | **低功耗设备**。WiFi+DS18B20 + DeepSleep 定时唤醒 + HTTP OTA，远程配置上报间隔（[文档](./ESP/ESP12_IoT_wdj/README.md)） |
+| `ESP12-IoT-yugang-s` | 多种传感器和控制单元样例 | **自动控制设备**。温度采集、风扇温控、水泵补水、供氧、喂食、水位检测，手动/自动双模式（FW 1.0.21，[文档](./ESP/ESP12-IoT-yugang-s/自动设备功能实现文档.md)） |
+| `ESP12_IoT_AC01` | 手指机器人 AC01 | 低功耗 DeepSleep + 舵机滞回温控，MQTT retained 手动指令，RTC 持久化（[文档](./ESP/ESP12_IoT_AC01/ESP12_IoT_AC01_设计说明文档.md)） |
+| ESP8266_IoT_duoji           | 舵机控制                 | 喂食舵机 + 速度参数 |
+| `ESP8266_IoT_ktd` | 电器开关 | 继电器开关 + HTTP OTA |
+| `ESP8266_IoT_switch_USB-01` | USB 开关 | USB 供电设备开关，三重 OTA 机制 |
+| `ESP8266_IoT` | 通用开关示例 | 基础开关固件样例 |
+| `ESP32_IoT` | ESP32 通用示例 | ESP32 版基础接入样例 |
+
+---
+
+## 六、相关资源
+
+- 服务端文档：[iot-web-ai/v/docs](./iot-web-ai/v/docs)（架构、部署、AI 解析、定时任务、场景、离线检测、OTA 等）
+- 离线检测（V12）：[IoT 智能控制系统 - 设备离线检测功能文档20261012-V12.md](./iot-web-ai/v/docs/IoT%20智能控制系统%20-%20设备离线检测功能文档20261012-V12.md)
+- AI 解析与定时任务（V12）：[IoT 智能控制系统 - AI解析及定时任务V12.md](./iot-web-ai/v/docs/IoT%20智能控制系统%20-%20AI解析及定时任务V12.md)
+- 场景自动化：[场景自动化模块 — 设计和使用文档.md](./iot-web-ai/v/docs/场景自动化模块%20—%20设计和使用文档.md)
+- OTA 架构：[OTA架构与代码实现文档.md](./iot-web-ai/v/OTA/OTA架构与代码实现文档.md)
+- 版本变更：[RELEASE_NOTES.md](./RELEASE_NOTES.md)
+- ESP 硬件示例视频：https://www.bilibili.com/video/BV1Yk4y197bu/

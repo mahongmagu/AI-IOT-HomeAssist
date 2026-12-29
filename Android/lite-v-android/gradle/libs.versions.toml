@@ -1,0 +1,8 @@
+# agcp plugin requires a "libs" version catalog containing the android-application plugin
+[versions]
+agp = "8.2.0"
+
+[libraries]
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

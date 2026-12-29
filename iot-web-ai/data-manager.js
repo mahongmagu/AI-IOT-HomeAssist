@@ -26,10 +26,19 @@ class DataManager {
     }
   }
 
-  // 写入设备数据
+  // 写入设备数据（原子写入，避免其他进程读取到不完整的文件）
+  // 注意：临时文件名必须每次唯一（进程PID+时间戳+随机后缀）。
+  // 若 AI-CTL / AI-CFG / AI-STA 等多进程共用固定的 devices.json.tmp，
+  // 并发 open('w') 截断 + 交错写入 + rename 会产生"合法JSON尾部多出/丢失字符"的损坏。
   async writeData(data) {
     data.lastUpdated = new Date().toISOString();
-    await fs.writeFile(this.filePath, JSON.stringify(data, null, 2), 'utf8');
+    const tmpPath = `${this.filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    
+    // 先写入临时文件
+    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+    
+    // 再原子替换原文件
+    await fs.rename(tmpPath, this.filePath);
   }
 
   // 获取所有设备
@@ -105,6 +114,35 @@ class DataManager {
     }
     
     return false; // 设备ID未找到
+  }
+
+  // 更新 modeCapable 单元的运行模式（modeManual）；status 传入时一并更新（仅接受 ON/OFF）
+  // 模式切换由 /api/control-slot、/api/control 触发，持久化后 H5/App 多端经 /api/devices 同步
+  async updateUnitMode(unitId, modeManual, status) {
+    const data = await this.readData();
+
+    const devices = data.devices || data;
+
+    for (const [groupName, groupConfig] of Object.entries(devices)) {
+      if (groupName === 'lastUpdated') continue;
+
+      if (groupConfig && groupConfig.units) {
+        for (const unit of groupConfig.units) {
+          if (unit.id === unitId) {
+            // 仅 modeCapable 单元支持手动/自动模式；AUTO 指令同时用于低功耗设备恢复温控，不受影响
+            if (!unit.modeCapable) return false;
+            unit.modeManual = !!modeManual;
+            if (status !== undefined && status !== null) {
+              unit.status = status;
+            }
+            await this.writeData(data);
+            return true;
+          }
+        }
+      }
+    }
+
+    return false; // 设备ID未找到或单元不支持模式切换
   }
 
   // 更新多个设备状态

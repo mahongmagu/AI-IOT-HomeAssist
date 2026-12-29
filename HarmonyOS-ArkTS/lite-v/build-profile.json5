@@ -1,0 +1,56 @@
+{
+  app: {
+    products: [
+      {
+        name: 'default',
+        targetSdkVersion: '6.1.1(24)',
+        compatibleSdkVersion: '6.0.2(22)',
+        runtimeOS: 'HarmonyOS',
+        buildOption: {
+          strictMode: {
+            caseSensitiveCheck: true,
+            useNormalizedOHMUrl: true,
+          },
+        },
+        signingConfig: 'default',
+      },
+    ],
+    buildModeSet: [
+      {
+        name: 'debug',
+      },
+      {
+        name: 'release',
+      },
+    ],
+    signingConfigs: [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\mahon\\.ohos\\config\\default_lite-v__WeKyGS_WULSGHHIZVXBZz5b1e0AqhiyX5NrVnYsXXw=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001BF0A0BFD1F97584C0FEC71E3AD2FB89AB35489E23BE367E687A31BBA8A09E06782E7FCAA4C7BE84",
+          "profile": "C:\\Users\\mahon\\.ohos\\config\\default_lite-v__WeKyGS_WULSGHHIZVXBZz5b1e0AqhiyX5NrVnYsXXw=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\mahon\\.ohos\\config\\default_lite-v__WeKyGS_WULSGHHIZVXBZz5b1e0AqhiyX5NrVnYsXXw=.p12",
+          "storePassword": "0000001BEAC48550414477EA0A9FF387DBB73ED5B8F307E3958E61F8976A3566CB6CB5B2FC3C9E208E7A4A"
+        }
+      }
+    ],
+  },
+  modules: [
+    {
+      name: 'entry',
+      srcPath: './entry',
+      targets: [
+        {
+          name: 'default',
+          applyToProducts: [
+            'default',
+          ],
+        },
+      ],
+    },
+  ],
+}

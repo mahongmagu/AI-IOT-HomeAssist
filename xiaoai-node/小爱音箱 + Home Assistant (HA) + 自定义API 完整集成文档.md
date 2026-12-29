@@ -20,9 +20,9 @@
 
 ## 2\. 网络环境说明
 
-- HA宿主机IP：`192.168.1.51`
+- HA宿主机IP：`yourpublicip`
 
-- 自定义API服务IP\+端口：`192.168.1.40:6002`
+- 自定义API服务IP\+端口：`yourpublicip:6002`
 
 - HA容器运行方式：`--net=host`（与宿主机同网络，避免局域网访问失败）
 
@@ -79,7 +79,7 @@ frontend:
 # ............curl.....................
 
 shell_command:
-  send_ai_request: 'curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
+  send_ai_request: 'curl -X POST http://yourpublicip:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
 
 automation: !include automations.yaml
 script: !include scripts.yaml
@@ -100,10 +100,10 @@ frontend:
 
 shell_command:
   # 普通AI高级接口（原有）
-  send_ai_request: 'curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
+  send_ai_request: 'curl -X POST http://yourpublicip:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
 
   # 定时/日程AI接口（新增）
-  send_schedule_request: 'curl -X POST http://192.168.1.40:6002/api/ai-schedule -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
+  send_schedule_request: 'curl -X POST http://yourpublicip:6002/api/ai-schedule -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
 
 automation: !include automations.yaml
 script: !include scripts.yaml
@@ -126,7 +126,7 @@ frontend:
 # ===========================
 rest_command:
   xiaoai_api_request:      # 服务ID（自动化中调用时使用）
-    url: "http://192.168.1.40:6002/api/ai-advanced"  # 自定义API地址
+    url: "http://yourpublicip:6002/api/ai-advanced"  # 自定义API地址  
     method: POST           # 请求方式（固定POST，与API对应）
     headers:               # 请求头（固定JSON格式）
       Content-Type: "application/json"
@@ -137,7 +137,7 @@ rest_command:
 # 适用场景：Docker环境、rest_command超时的场景
 # ===========================
 shell_command:
-  send_ai_request: 'curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
+  send_ai_request: 'curl -X POST http://yourpublicip:6002/api/ai-advanced -H "Content-Type: application/json" -d ''{"text":"{{ text }}"}'''
 
 # HA系统默认配置（请勿修改）
 automation: !include automations.yaml
@@ -510,7 +510,7 @@ mode: single
 在HA宿主机（192\.168\.1\.51）的终端执行，验证API本身是否正常：
 
 ```bash
-curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: application/json" -d '{"text":"关闭扫地机"}'
+curl -X POST http://yourpublicip:6002/api/ai-advanced -H "Content-Type: application/json" -d '{"text":"关闭扫地机"}'
 ```
 
 ✅ 成功：返回JSON格式的成功信息（如 `\{\&\#34;code\&\#34;:200,\&\#34;msg\&\#34;:\&\#34;AI高级解析完成\&\#34;\}`）；
@@ -522,7 +522,7 @@ curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: applicat
 模拟HA内部调用API，验证容器网络是否正常：
 
 ```bash
-docker exec -it homeassistant curl -X POST http://192.168.1.40:6002/api/ai-advanced -H "Content-Type: application/json" -d '{"text":"关闭扫地机"}'
+docker exec -it homeassistant curl -X POST http://yourpublicip:6002/api/ai-advanced -H "Content-Type: application/json" -d '{"text":"关闭扫地机"}'
 ```
 
 ✅ 成功：返回与宿主机测试相同的JSON；

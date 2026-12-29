@@ -1,0 +1,1409 @@
+{
+  "logs": [
+    {
+      "id": "log_1791771055017_1a03",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-12T02:10:55.017Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791719031993_ee7d",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-11T11:43:51.993Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791615813145_290f",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T07:03:33.145Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791614582515_91bf",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:43:02.515Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791613824566_fe73",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:30:24.566Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791612631146_4e0a",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:10:31.146Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791612613502_ee9a",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:10:13.502Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791612274380_b3bd",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:04:34.380Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791612259698_c8ad",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T06:04:19.699Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791611699054_105e",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T05:54:59.054Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791611631489_90f7",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T05:53:51.489Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791611407552_b39e",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T05:50:07.552Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791610248021_d861",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T05:30:48.021Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791606324111_99e6",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T04:25:24.111Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791606220715_9586",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-10T04:23:40.715Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791542574492_20a0",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T10:42:54.492Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791541038937_7a54",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T10:17:18.937Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791538991257_88af",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T09:43:11.257Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791522809518_1db2",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T05:13:29.518Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791522779215_747c",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T05:12:59.215Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791519790117_3e47",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T04:23:10.117Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791512614743_0509",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-09T02:23:34.743Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791462167820_0801",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T12:22:47.820Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791461875914_eae0",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T12:17:55.915Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791461541095_b832",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T12:12:21.095Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791461133362_c48e",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T12:05:33.362Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791452830033_546a",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T09:47:10.033Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791450157964_0fa5",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-08T09:02:37.964Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791369942130_4d44",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-07T10:45:42.130Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "26",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791288742126_4d7a",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-06T12:12:22.126Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25.9",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1791191830922_8dcb",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-05T09:17:10.922Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790851759775_ac5d",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-10-01T10:49:19.775Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25.9",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790780279176_3a0d",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T14:57:59.176Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790780128456_2012",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T14:55:28.456Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790761921014_629e",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T09:52:01.014Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25.9",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790761433390_3ff9",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T09:43:53.390Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "30.6",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790761191237_2f85",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T09:39:51.237Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25.9",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790760749332_3fcc",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T09:32:29.332Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "30.8",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790760611560_2e62",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T09:30:11.560Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24.9",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790747931212_1072",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T05:58:51.212Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "28.1",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790746603674_f8c4",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T05:36:43.674Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "28.2",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790745804928_ad1a",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T05:23:24.928Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "28.1",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790739817305_5ba1",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T03:43:37.305Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "34.6",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790739287347_6632",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T03:34:47.347Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "28.9",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790738259480_a419",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T03:17:39.480Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24.6",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790737992209_2f8e",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T03:13:12.210Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "29.5",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1790737749871_1544",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-30T03:09:09.871Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "25",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1789461753537_1825",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-15T08:42:33.537Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1789218381884_20b9",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-12T13:06:21.884Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1789102417672_95f4",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-11T04:53:37.672Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1789030452104_5231",
+      "sceneId": "scene_1788839739347_8c37",
+      "sceneName": "test",
+      "source": "manual",
+      "triggeredAt": "2026-09-10T08:54:12.104Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24",
+          "operator": ">=",
+          "conditionValue": "28",
+          "satisfied": false,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "ON",
+          "ok": true
+        }
+      ],
+      "ok": true
+    },
+    {
+      "id": "log_1789030349220_f6c7",
+      "sceneId": "scene_1788839900752_d77d",
+      "sceneName": "test1",
+      "source": "auto",
+      "triggeredAt": "2026-09-10T08:52:29.220Z",
+      "conditionSnapshot": [
+        {
+          "unitId": "keting-wdj-46716033_wdcgq-8684",
+          "unitName": "温度传感器",
+          "currentValue": "24",
+          "operator": "<=",
+          "conditionValue": "26",
+          "satisfied": true,
+          "logic": "--"
+        }
+      ],
+      "actionResults": [
+        {
+          "action": "control",
+          "unitId": "keting-AC-23343313_kg01-6432",
+          "value": "OFF",
+          "ok": true
+        }
+      ],
+      "ok": true
+    }
+  ],
+  "lastUpdated": "2026-10-12T02:10:55.019Z"
+}

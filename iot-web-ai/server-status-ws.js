@@ -4,6 +4,8 @@ const WebSocket = require('ws');
 const mqtt = require('mqtt');
 const fs = require('fs');
 const path = require('path');
+const auth = require('./auth');  // 引入统一认证模块
+const { readRequiredPort } = require('./ports');
 
 // 为所有日志添加时间戳
 const originalConsoleLog = console.log.bind(console);
@@ -18,7 +20,7 @@ console.warn = (...args) => logWithTimestamp(originalConsoleWarn, args);
 console.error = (...args) => logWithTimestamp(originalConsoleError, args);
 
 // 外网MQTT WebSocket服务器配置
-const MQTT_EXTERNAL_WS_SERVER = process.env.MQTT_EXTERNAL_WS_SERVER || 'ws://192.168.1.40:8084/mqtt'; // EMQX WebSocket端口
+const MQTT_EXTERNAL_WS_SERVER = process.env.MQTT_EXTERNAL_WS_SERVER || 'ws://<your-IP>:8083/mqtt'; // EMQX WebSocket端口
 
 // 自动获取服务器IP
 function getServerIP() {
@@ -42,7 +44,8 @@ function getServerIP() {
 
 // 配置优先级：环境变量 > 自动获取 > 默认值
 const SERVER_IP = process.env.SERVER_IP || getServerIP();
-const WS_PORT = parseInt(process.env.WS_PORT) || 8084; // 外网WebSocket状态服务端口
+// 端口强制从 .env 读取，缺失/非法时启动报错（ports.js），禁止硬编码回退
+const WS_PORT = readRequiredPort('WS_PORT'); // 外网WebSocket状态服务端口
 
 // MQTT主题配置（必须在loadDeviceConfigs之前定义）
 const MQTT_TOPIC_PREFIX = process.env.MQTT_TOPIC_PREFIX || 'iot/device';
@@ -50,6 +53,8 @@ const STATE_TOPIC_SUFFIX = 'state'; // 状态主题
 const CTRL_TOPIC_SUFFIX = 'control';   // 控制主题
 const TEXTSETTING_TOPIC_SUFFIX = 'textsetting';  // 文本设置主题
 const DATASETTING_TOPIC_SUFFIX = 'datasetting';  // 数据设置主题
+const HEARTBEAT_TOPIC_SUFFIX = 'heartbeat';  // 心跳主题（lowPower 设备专用，retain 恒为 false）
+const HEARTBEAT_UNIT_TYPE = 'heartbeat';
 
 // WebSocket客户端集合（必须在loadDeviceConfigs之前定义）
 let wsClients = new Set();
@@ -60,16 +65,32 @@ let deviceConfigs = {};
 // 设备最后活跃时间记录 { unitId: timestamp }
 let deviceLastActive = {};
 
-// 初始化设备活跃时间（只对control类型）
+// 当前被判为离线的单元集合（用于去重离线广播 + 检测恢复在线）
+let offlineUnits = new Set();
+
+// 判断某设备组是否包含 heartbeat 单元（离线判定分流依据，向后兼容过渡）
+function groupHasHeartbeatUnit(groupConfig) {
+  if (!groupConfig || !Array.isArray(groupConfig.units)) return false;
+  return groupConfig.units.some(u => u.type === HEARTBEAT_UNIT_TYPE);
+}
+
+// 缓存设备状态值（与 server-control-tcp.js 的 cachedStates 保持同步）  ← 新增这行
+let cachedStatusStates = {}; 
+
+// 初始化设备活跃时间（含 heartbeat 单元 → 只监控 heartbeat；不含 → 监控 control/state，过渡兼容）
 function initDeviceActiveTime() {
    for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
      if (groupName === 'lastUpdated') continue;
      
      if (groupConfig && groupConfig.units) {
+       const hasHeartbeat = groupHasHeartbeatUnit(groupConfig);
        for (const unit of groupConfig.units) {
-         if (unit.type === 'control' && !deviceLastActive[unit.id]) {
+         const isTracked = hasHeartbeat
+           ? unit.type === HEARTBEAT_UNIT_TYPE
+           : (unit.type === 'control' || unit.type === 'state');
+         if (isTracked && !deviceLastActive[unit.id]) {
            deviceLastActive[unit.id] = Date.now();
-           console.log(`[离线检测] 初始化设备活跃时间: ${unit.id}`);
+           console.log(`[离线检测] 初始化设备活跃时间: ${unit.id} (type: ${unit.type})`);
          }
        }
      }
@@ -101,12 +122,27 @@ function loadDeviceConfigs() {
     console.log('设备配置加载完成');
     
     initDeviceActiveTime();
+    // 状态缓存仅补充缺失单元，不整体重置（排除 heartbeat 单元，不向前端暴露）：
+    // 保留 MQTT 已捕获的实时/retained 真实值（如水位 HIGH/LOW、开关 ON/OFF），
+    // devices.json 静态 status 仅作初始兜底，避免热重载时占位值覆盖真实值
+    for (const [g, c] of Object.entries(deviceConfigs)) {
+      if (g === 'lastUpdated' || !c?.units) continue;
+      for (const u of c.units) {
+        if (u.type === HEARTBEAT_UNIT_TYPE) continue;
+        if (cachedStatusStates[u.id] === undefined) {
+          cachedStatusStates[u.id] = u.status;
+        }
+      }
+    }
     
     const newUnits = [];
+
     for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
       if (groupName === 'lastUpdated' || !groupConfig?.units) continue;
       const deviceId = groupConfig.id || groupName;
       for (const unit of groupConfig.units) {
+        // 排除 heartbeat 单元，不向前端广播
+        if (unit.type === HEARTBEAT_UNIT_TYPE) continue;
         if (!oldUnits.has(unit.id)) {
           newUnits.push({
             groupName,
@@ -158,8 +194,8 @@ function watchDevicesFile() {
     // 监听目录而非文件
     const dirPath = path.join(__dirname);
     fs.watch(dirPath, (eventType, filename) => {
-      // 过滤掉临时文件
-      if (filename === 'devices.json.tmp') return;
+      // 过滤掉临时文件（writeData 使用唯一名字：devices.json.tmp-<pid>-<ts>-<rand>）
+      if (filename && filename.startsWith('devices.json.tmp')) return;
       
       // 处理change和rename事件（原子写入会触发rename事件）
       if ((eventType === 'change' || eventType === 'rename') && filename === 'devices.json') {
@@ -187,24 +223,16 @@ watchDevicesFile();
 loadDeviceConfigs();
 
 
-// MQTT连接选项（外网WebSocket）
-const mqttOptions = {
-  username: process.env.MQTT_USERNAME || 'xxxx',
-  password: process.env.MQTT_PASSWORD || 'xxxxxxxx',
-  clientId: `iot-ws-${Math.random().toString(16).substr(2, 8)}`,
-  clean: true,
-  connectTimeout: 4000,
-  reconnectPeriod: 1000,
-  protocolId: 'MQTT',
-  protocolVersion: 4
-};
+// MQTT连接选项（已迁移到延迟初始化）
 
 // 从环境变量读取离线检测配置
 const OFFLINE_TIMEOUT = parseInt(process.env.OFFLINE_TIMEOUT) || 5 * 60 * 1000; // 默认5分钟
 const CHECK_INTERVAL = parseInt(process.env.CHECK_INTERVAL) || 30 * 1000; // 默认30秒
+// 低功耗设备超时倍率（唤醒周期×N），默认3倍
+const LOW_POWER_TIMEOUT_MULTIPLIER = parseInt(process.env.LOW_POWER_TIMEOUT_MULTIPLIER) || 3;
 
 // 获取设备的离线超时时间
-// lowPower设备：3倍唤醒周期（分钟→毫秒），兜底使用OFFLINE_TIMEOUT
+// lowPower设备：N倍唤醒周期（分钟→毫秒），兜底使用OFFLINE_TIMEOUT
 // 普通设备：OFFLINE_TIMEOUT
 function getOfflineTimeout(unitId) {
   for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
@@ -219,30 +247,40 @@ function getOfflineTimeout(unitId) {
         );
         if (wakeupUnit && wakeupUnit.status) {
           const wakeMinutes = parseInt(wakeupUnit.status) || 5;
-          return wakeMinutes * 3 * 60 * 1000; // 3倍唤醒周期（毫秒）
+          return wakeMinutes * LOW_POWER_TIMEOUT_MULTIPLIER * 60 * 1000; // N倍唤醒周期（毫秒）
         }
-        return OFFLINE_TIMEOUT * 3; // 有lowPower标记但无唤醒时间，兜底3倍默认超时
+        return OFFLINE_TIMEOUT * LOW_POWER_TIMEOUT_MULTIPLIER; // 有lowPower标记但无唤醒时间，兜底N倍默认超时
       }
     }
   }
   return OFFLINE_TIMEOUT;
 }
 
-// 更新设备活跃时间（只对control类型）
+// 更新设备活跃时间
+// 分流规则（过渡兼容）：含 heartbeat 单元 → 只认 heartbeat；不含 → control/state
 function updateDeviceActive(unitId) {
-  // 只记录control类型设备的活跃时间，不监测非control类型的离线状态
-  let isControl = false;
+  let isTracked = false;
   for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
     if (groupConfig && groupConfig.units) {
       const unit = groupConfig.units.find(u => u.id === unitId);
       if (unit) {
-        isControl = unit.type === 'control';
+        if (groupHasHeartbeatUnit(groupConfig)) {
+          isTracked = unit.type === HEARTBEAT_UNIT_TYPE;
+        } else {
+          isTracked = unit.type === 'control' || unit.type === 'state';
+        }
         break;
       }
     }
   }
-  if (isControl) {
+  if (isTracked) {
     deviceLastActive[unitId] = Date.now();
+    // 设备恢复在线：若此前被标记离线，则广播恢复在线状态，前端自动取消离线显示
+    if (offlineUnits.has(unitId)) {
+      offlineUnits.delete(unitId);
+      console.log(`设备恢复在线: ${unitId}`);
+      broadcastOnlineStatus(unitId);
+    }
   }
 }
 
@@ -253,15 +291,18 @@ function checkOfflineDevices() {
   for (const [unitId, lastActive] of Object.entries(deviceLastActive)) {
     const timeout = getOfflineTimeout(unitId);
     if (now - lastActive > timeout) {
-      // 设备离线
-      console.log(`设备离线: ${unitId}`);
-      broadcastOfflineStatus(unitId);
+      // 设备离线（仅首次判定时广播，去重）
+      if (!offlineUnits.has(unitId)) {
+        offlineUnits.add(unitId);
+        console.log(`设备离线: ${unitId}`);
+        broadcastOfflineStatus(unitId);
+      }
     }
   }
 }
 
-// 广播离线状态
-function broadcastOfflineStatus(unitId) {
+// 构建离线状态消息（实时广播与客户端连接初始下发共用）
+function buildOfflineUpdate(unitId) {
   // 从设备配置中查找单元信息
   let deviceType = 'unknown';
   let deviceId = 'unknown';
@@ -295,15 +336,209 @@ function broadcastOfflineStatus(unitId) {
     timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
   };
   
-  broadcastToWebSockets(offlineUpdate);
+  return offlineUpdate;
+}
+
+// 广播离线状态
+function broadcastOfflineStatus(unitId) {
+  broadcastToWebSockets(buildOfflineUpdate(unitId));
+}
+
+// 广播设备恢复在线状态（用于设备重新加电/心跳恢复后，前端自动取消离线显示）
+function broadcastOnlineStatus(unitId) {
+  // 从设备配置中查找单元信息
+  let deviceType = 'unknown';
+  let deviceId = 'unknown';
+  let category = 'relay';
+  let unitType = 'state';
+  
+  for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
+    if (groupConfig && groupConfig.units) {
+      const unit = groupConfig.units.find(u => u.id === unitId);
+      if (unit) {
+        deviceType = groupName;
+        deviceId = groupConfig.id || groupName;
+        unitType = unit.type || 'state';
+        break;
+      }
+    }
+  }
+  
+  // 恢复在线时携带最近一次缓存状态，若无线索则回退为设备配置初始值/ON
+  let onlineState = cachedStatusStates[unitId];
+  if (onlineState === undefined || onlineState === null) {
+    let cfgState;
+    for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
+      if (groupConfig && groupConfig.units) {
+        const unit = groupConfig.units.find(u => u.id === unitId);
+        if (unit) {
+          cfgState = unit.status;
+          break;
+        }
+      }
+    }
+    onlineState = cfgState !== undefined && cfgState !== null ? cfgState : 'ON';
+  }
+  
+  const onlineUpdate = {
+    type: 'state-update',
+    device: {
+      type: deviceType,
+      id: deviceId,
+      category: category,
+      unit: unitId,
+      unitType: unitType,
+      online: true  // 标识设备在线
+    },
+    state: onlineState,
+    topic: `${MQTT_TOPIC_PREFIX}/${unitId}/state`,
+    timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+  };
+  
+  broadcastToWebSockets(onlineUpdate);
 }
 
 // 启动定时检查
 setInterval(checkOfflineDevices, CHECK_INTERVAL);
-console.log(`设备离线检测已启动 - 普通设备超时: ${OFFLINE_TIMEOUT / 1000}秒, lowPower设备: 3倍唤醒周期, 检查间隔: ${CHECK_INTERVAL / 1000}秒`);
+console.log(`设备离线检测已启动 - 普通设备超时: ${OFFLINE_TIMEOUT / 1000}秒, lowPower设备: ${LOW_POWER_TIMEOUT_MULTIPLIER}倍唤醒周期, 检查间隔: ${CHECK_INTERVAL / 1000}秒`);
 
-// 创建MQTT WebSocket客户端（外网）
-const mqttClient = mqtt.connect(MQTT_EXTERNAL_WS_SERVER, mqttOptions);
+// 创建MQTT WebSocket客户端（外网）- 延迟初始化，等待凭据就绪
+let mqttClient = null;
+
+function createMqttClient() {
+  if (mqttClient) return mqttClient;
+  const cred = auth.getMqttCredentials();
+  mqttClient = mqtt.connect(MQTT_EXTERNAL_WS_SERVER, {
+    username: cred.username,
+    password: cred.password,
+    clientId: `iot-ws-${Math.random().toString(16).substr(2, 8)}`,
+    clean: true,
+    connectTimeout: 4000,
+    reconnectPeriod: 5000,
+    protocolId: 'MQTT',
+    protocolVersion: 4
+  });
+
+  mqttClient.on('connect', () => {
+    console.log('MQTT WebSocket状态客户端（外网）连接成功');
+    const stateTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${STATE_TOPIC_SUFFIX}`;
+    mqttClient.subscribe(stateTopicPattern, { qos: 1 }, (err) => {
+      if (err) console.error('订阅状态主题失败:', err);
+      else console.log(`已订阅状态主题（外网）: ${stateTopicPattern}`);
+    });
+    const textsettingTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${TEXTSETTING_TOPIC_SUFFIX}`;
+    mqttClient.subscribe(textsettingTopicPattern, { qos: 1 }, (err) => {
+      if (err) console.error('订阅文本设置主题失败:', err);
+      else console.log(`已订阅文本设置主题（外网）: ${textsettingTopicPattern}`);
+    });
+    const datasettingTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${DATASETTING_TOPIC_SUFFIX}`;
+    mqttClient.subscribe(datasettingTopicPattern, { qos: 1 }, (err) => {
+      if (err) console.error('订阅数据设置主题失败:', err);
+      else console.log(`已订阅数据设置主题（外网）: ${datasettingTopicPattern}`);
+    });
+    // 订阅心跳主题（lowPower 设备离线判定信号源）
+    const heartbeatTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${HEARTBEAT_TOPIC_SUFFIX}`;
+    mqttClient.subscribe(heartbeatTopicPattern, { qos: 1 }, (err) => {
+      if (err) console.error('订阅心跳主题失败（外网）:', err);
+      else console.log(`已订阅心跳主题（外网）: ${heartbeatTopicPattern}`);
+    });
+    // 订阅定时任务变更通知（控制服务在任务创建/修改/删除/启停后发布）
+    const scheduleUpdateTopic = 'iot/system/schedule-update';
+    mqttClient.subscribe(scheduleUpdateTopic, { qos: 1 }, (err) => {
+      if (err) console.error('订阅定时任务变更主题失败:', err);
+      else console.log(`已订阅定时任务变更主题: ${scheduleUpdateTopic}`);
+    });
+  });
+
+  mqttClient.on('message', (topic, message, packet) => {
+    console.log(`收到MQTT状态消息（外网）- 主题: ${topic}, 内容: ${message.toString()}`);
+    // 定时任务变更通知：直接广播给所有WebSocket客户端，前端收到后自动刷新任务列表
+    if (topic === 'iot/system/schedule-update') {
+      console.log('定时任务变更通知，广播给所有WebSocket客户端');
+      broadcastToWebSockets({ type: 'schedule-update', timestamp: Date.now() });
+      return;
+    }
+    const topicParts = topic.split('/');
+    if (topicParts.length === 4) {
+      const unitId = topicParts[2];
+      const topicType = topicParts[3];
+      // retained 消息是 broker 历史快照重放，不代表设备此刻在线：
+      // 仅跳过活跃时间刷新（保留 V12 防重连重放误判离线的语义，心跳 retain 恒为 false 不受影响），
+      // 但仍写状态缓存并广播——服务端重启后靠 broker 回放 retained 秒级恢复各单元当前值，
+      // 低功耗设备（如温度计休眠 15 分钟）无需等下次唤醒才回填，App 一连接即可拿到当前值
+      const isRetainedReplay = !!(packet && packet.retain);
+      if (isRetainedReplay) {
+        console.log(`retained 回放（仅恢复状态值，不刷新活跃时间）: ${topic}`);
+      } else {
+        updateDeviceActive(unitId);
+      }
+      // state/textsetting/datasetting 三类主题的最新值都写入状态缓存：
+      // 否则 datasetting 类数据单元（如检测间隔）编辑后缓存仍是旧值，
+      // 新接入客户端收到的初始快照会用旧值覆盖 /api/config 的新值
+      // （曾导致 app 显示旧间隔 5/15，而服务端/设备实际已改为 30/60）
+      if ([STATE_TOPIC_SUFFIX, TEXTSETTING_TOPIC_SUFFIX, DATASETTING_TOPIC_SUFFIX].includes(topicType)) {
+        let sv;
+        try { sv = JSON.parse(message.toString()); }
+        catch { sv = message.toString(); }
+        cachedStatusStates[unitId] = sv;
+      }
+      if (![STATE_TOPIC_SUFFIX, TEXTSETTING_TOPIC_SUFFIX, DATASETTING_TOPIC_SUFFIX].includes(topicType)) {
+        return;
+      }
+      let deviceType = 'unknown';
+      let deviceId = 'unknown';
+      let category = 'relay';
+      let unitType = 'state';
+      for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
+        if (groupConfig && groupConfig.units) {
+          const unit = groupConfig.units.find(u => u.id === unitId);
+          if (unit) {
+            deviceType = groupName;
+            deviceId = groupConfig.id || groupName;
+            unitType = unit.type || 'state';
+            break;
+          }
+        }
+      }
+      let stateValue;
+      try { stateValue = JSON.parse(message.toString()); }
+      catch { stateValue = message.toString(); }
+      const stateUpdate = {
+        type: 'state-update',
+        device: { type: deviceType, id: deviceId, category: category, unit: unitId, unitType: unitType, topicType: topicType },
+        state: stateValue,
+        topic: topic,
+        timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+      };
+      broadcastToWebSockets(stateUpdate);
+    }
+  });
+
+  mqttClient.on('error', (error) => {
+    console.error('MQTT WebSocket状态客户端（外网）错误:', error);
+  });
+
+  mqttClient.on('reconnect', () => {
+    console.log('MQTT WebSocket状态客户端（外网）正在重连...');
+  });
+
+  mqttClient.on('close', () => {
+    console.log('MQTT WebSocket状态客户端（外网）连接已关闭');
+  });
+
+  return mqttClient;
+}
+
+// 等凭据就绪后再创建 MQTT 连接（轮询 auth.getMqttCredentials，避免依赖异步导出）
+function connectMqttWhenReady() {
+  const cred = auth.getMqttCredentials();
+  if (cred && cred.username && cred.password) {
+    createMqttClient();
+  } else {
+    setTimeout(connectMqttWhenReady, 300);
+  }
+}
+connectMqttWhenReady();
 
 // 创建WebSocket服务器（外网）
 const wss = new WebSocket.Server({ port: WS_PORT, host: '0.0.0.0' });
@@ -321,6 +556,17 @@ wss.on('connection', (ws, req) => {
   
   // 发送初始设备状态（包括text和data类型）
   sendInitialDeviceStates(ws);
+  
+  // 补发当前已离线单元状态：客户端（重）连后立即恢复离线显示。
+  // sendInitialDeviceStates 跳过 heartbeat 单元，且 devices.json/config 不含离线标记，
+  // 若客户端断线期间错过实时离线广播，将永远无法得知设备已离线，故连接时必须补发。
+  for (const unitId of offlineUnits) {
+    try {
+      ws.send(JSON.stringify(buildOfflineUpdate(unitId)));
+    } catch (error) {
+      console.error('补发离线状态失败:', error.message);
+    }
+  }
   
   ws.on('close', () => {
     console.log('WebSocket状态连接（外网）断开');
@@ -342,6 +588,8 @@ function sendInitialDeviceStates(ws) {
       const deviceId = groupConfig.id || groupName;
       
       for (const unit of groupConfig.units) {
+        // 心跳单元是系统内部离线信号源，不向前端推送状态（与实时广播行为对齐）
+        if (unit.type === HEARTBEAT_UNIT_TYPE) continue;
         const stateUpdate = {
           type: 'state-update',
           device: {
@@ -351,7 +599,9 @@ function sendInitialDeviceStates(ws) {
             unit: unit.id,
             unitType: unit.type || 'control'
           },
-          state: (unit.status !== undefined && unit.status !== null) ? unit.status : 'OFF',
+          state: (cachedStatusStates[unit.id] !== undefined && cachedStatusStates[unit.id] !== null)
+              ? cachedStatusStates[unit.id]
+              : ((unit.status !== undefined && unit.status !== null) ? unit.status : 'OFF'),
           topic: `${MQTT_TOPIC_PREFIX}/${groupName}/${deviceId}/relay/${unit.id}/state`,
           timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
         };
@@ -361,120 +611,6 @@ function sendInitialDeviceStates(ws) {
     }
   }
 }
-
-// MQTT外网连接处理
-mqttClient.on('connect', () => {
-  console.log('MQTT WebSocket状态客户端（外网）连接成功');
-  
-  // 订阅状态主题：iot/device/设备单元ID/state
-  const stateTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${STATE_TOPIC_SUFFIX}`;
-  mqttClient.subscribe(stateTopicPattern, { qos: 1 }, (err) => {
-    if (err) {
-      console.error('订阅状态主题失败:', err);
-    } else {
-      console.log(`已订阅状态主题（外网）: ${stateTopicPattern}`);
-    }
-  });
-  
-  // 订阅文本设置主题：iot/device/设备单元ID/textsetting
-  const textsettingTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${TEXTSETTING_TOPIC_SUFFIX}`;
-  mqttClient.subscribe(textsettingTopicPattern, { qos: 1 }, (err) => {
-    if (err) {
-      console.error('订阅文本设置主题失败:', err);
-    } else {
-      console.log(`已订阅文本设置主题（外网）: ${textsettingTopicPattern}`);
-    }
-  });
-  
-  // 订阅数据设置主题：iot/device/设备单元ID/datasetting
-  const datasettingTopicPattern = `${MQTT_TOPIC_PREFIX}/+/${DATASETTING_TOPIC_SUFFIX}`;
-  mqttClient.subscribe(datasettingTopicPattern, { qos: 1 }, (err) => {
-    if (err) {
-      console.error('订阅数据设置主题失败:', err);
-    } else {
-      console.log(`已订阅数据设置主题（外网）: ${datasettingTopicPattern}`);
-    }
-  });
-  
-});
-
-mqttClient.on('message', (topic, message) => {
-  console.log(`收到MQTT状态消息（外网）- 主题: ${topic}, 内容: ${message.toString()}`);
-  
-  // 解析主题，提取设备信息
-  const topicParts = topic.split('/');
-  
-  // 新格式：iot/device/设备单元ID/主题类型(state/textsetting/datasetting)
-  if (topicParts.length === 4) {
-    const unitId = topicParts[2];
-    const topicType = topicParts[3];
-    
-    // 更新设备活跃时间
-    updateDeviceActive(unitId);
-    
-    // 验证是否是支持的主题类型
-    if (![STATE_TOPIC_SUFFIX, TEXTSETTING_TOPIC_SUFFIX, DATASETTING_TOPIC_SUFFIX].includes(topicType)) {
-      return; // 忽略不支持的主题类型
-    }
-    
-    // 从设备配置中查找单元信息
-    let deviceType = 'unknown';
-    let deviceId = 'unknown';
-    let category = 'relay';
-    let unitType = 'state';
-    
-    for (const [groupName, groupConfig] of Object.entries(deviceConfigs)) {
-      if (groupConfig && groupConfig.units) {
-        const unit = groupConfig.units.find(u => u.id === unitId);
-        if (unit) {
-          deviceType = groupName;
-          deviceId = groupConfig.id || groupName;
-          unitType = unit.type || 'state';
-          break;
-        }
-      }
-    }
-    
-    // 尝试解析消息值，保留原始类型（数字、字符串、布尔值等）
-    let stateValue;
-    try {
-      stateValue = JSON.parse(message.toString());
-    } catch {
-      stateValue = message.toString();
-    }
-    
-    // 构造状态更新消息
-    const stateUpdate = {
-      type: 'state-update',
-      device: {
-        type: deviceType,
-        id: deviceId,
-        category: category,
-        unit: unitId,
-        unitType: unitType,
-        topicType: topicType  // 新增：标识状态来源主题类型
-      },
-      state: stateValue,
-      topic: topic,
-      timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
-    };
-    
-    // 广播给所有WebSocket客户端
-    broadcastToWebSockets(stateUpdate);
-  }
-});
-
-mqttClient.on('error', (error) => {
-  console.error('MQTT WebSocket状态客户端（外网）错误:', error);
-});
-
-mqttClient.on('reconnect', () => {
-  console.log('MQTT WebSocket状态客户端（外网）正在重连...');
-});
-
-mqttClient.on('close', () => {
-  console.log('MQTT WebSocket状态客户端（外网）连接已关闭');
-});
 
 // 广播消息到所有WebSocket客户端
 function broadcastToWebSockets(data) {
@@ -487,6 +623,8 @@ function broadcastToWebSockets(data) {
 }
 
 const os = require('os');
+// 版本标记：pm2 logs 中据此确认服务器加载的是修复版（loadDeviceConfigs 仅补缺失）还是旧版
+console.log(`[VERSION] server-status-ws.js v11.6.0 (datasetting/textsetting 同步状态缓存, 2026-11-03)`);
 console.log(`WebSocket状态服务（外网）启动: ws://${SERVER_IP}:${WS_PORT}`);
 console.log(`外网MQTT WebSocket服务器: ${MQTT_EXTERNAL_WS_SERVER}`);
 console.log(`状态主题模式: ${MQTT_TOPIC_PREFIX}/+/${STATE_TOPIC_SUFFIX}, ${MQTT_TOPIC_PREFIX}/+/${TEXTSETTING_TOPIC_SUFFIX}, ${MQTT_TOPIC_PREFIX}/+/${DATASETTING_TOPIC_SUFFIX}`);
@@ -496,7 +634,7 @@ process.on('SIGTERM', () => {
   console.log('收到关闭信号，正在关闭WebSocket状态服务（外网）...');
   wss.close(() => {
     console.log('WebSocket状态服务（外网）已关闭');
-    mqttClient.end(true, () => {
+    if (mqttClient) mqttClient.end(true, () => {
       console.log('MQTT WebSocket状态客户端（外网）已关闭');
     });
   });

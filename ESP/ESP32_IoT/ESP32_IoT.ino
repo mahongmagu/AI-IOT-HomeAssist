@@ -4,8 +4,8 @@
 
 const char* mqttServer = "你的公网IP";
 const int mqttPort = 1883;
-const char* mqttUser = "iot_admin";
-const char* mqttPwd = "iot_123456";
+const char* mqttUser = "yourusername";          
+const char* mqttPwd = "yourpassword";
 const char* mqttClientId = "ESP8266_DEVICE_001";
 const char* subTopic = "iot/device/001/control";
 const char* pubTopic = "iot/device/001/state";

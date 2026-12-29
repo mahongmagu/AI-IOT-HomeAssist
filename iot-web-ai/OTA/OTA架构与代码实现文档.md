@@ -17,7 +17,7 @@ ESP12F 运行在 DeepSleep 低功耗模式，睡眠期间 CPU 和射频完全断
 ┌──────────────────────────────────────────────────────────────┐
 │                    iot-web-ai/v11 服务端                      │
 │                                                              │
-│  server-control-tcp.js (端口6002)  server-config.js (端口6001)│
+│  server-control-tcp.js (端口3002)  server-config.js (端口3001)│
 │        │                                  │                  │
 │        └──────────┬───────────────────────┘                  │
 │                   │ app.use(require('./OTA/ota-routes'))      │
@@ -26,7 +26,7 @@ ESP12F 运行在 DeepSleep 低功耗模式，睡眠期间 CPU 和射频完全断
 │          ├─ GET /ota/:deviceGroupId/version     返回版本号    │
 │          └─ GET /ota/:deviceGroupId/firmware.bin 返回固件文件 │
 │                                                              │
-│  OTA/firmware/<设备组ID>/                                    │
+│  OTA/<设备组ID>/                                             │
 │    ├─ firmware.bin   固件文件（Arduino IDE 导出）             │
 │    └─ version        版本号文件（纯文本，如 1.4.0）           │
 └──────────────────────────────────────────────────────────────┘
@@ -48,6 +48,8 @@ ESP12F 运行在 DeepSleep 低功耗模式，睡眠期间 CPU 和射频完全断
 └──────────────────────────────────────────────────────────────┘
 ```
 
+> **设备类型说明**：上述流程针对 **DeepSleep 低功耗设备**（如 AC01）。对于**正常设备（非低功耗、常驻在线）**，方式一同样通过 HTTP 自动拉取，但**触发时机由「每次唤醒」改为「loop() 中每 N 个心跳周期检测一次」**（默认每 60 个心跳周期 ≈ 60 分钟），详见 [§4.7 正常设备的 OTA 实现差异](#47-正常设备非低功耗常驻在线的-ota-实现差异)。两种设备共用服务端接口与 `checkHttpOta()`/`compareVersion()` 代码，仅触发位置不同。
+
 ---
 
 ## 二、服务端实现
@@ -56,18 +58,19 @@ ESP12F 运行在 DeepSleep 低功耗模式，睡眠期间 CPU 和射频完全断
 
 ```
 iot-web-ai/v11/
-├─ server-config.js         配置服务（端口6001），挂载OTA路由
-├─ server-control-tcp.js    控制服务（端口6002），挂载OTA路由 ★设备使用
-├─ .env                     端口配置: CONTROL_SERVICE_PORT=6002, SERVER_IP=192.168.1.149
+├─ server-config.js         配置服务（端口3001），挂载OTA路由
+├─ server-control-tcp.js    控制服务（端口3002），挂载OTA路由 ★设备使用
+├─ .env                     端口配置: CONTROL_SERVICE_PORT=3002, SERVER_IP=<your-IP>
 └─ OTA/
    ├─ ota-routes.js         共享Express路由模块
-   └─ firmware/
-      └─ keting-AC-23343313/              按设备组ID建立子目录
-         ├─ firmware.bin                  固件文件（统一命名firmware.bin）
-         └─ version                       版本号文件（如 1.4.0）
+   └─ keting-AC-23343313/               按设备组ID建立子目录
+      ├─ firmware.bin                  固件文件（统一命名firmware.bin）
+      └─ version                       版本号文件（如 1.4.0）
 ```
 
-> **设计要点**：固件按**设备组ID**（如 `keting-AC-23343313`）建立独立子目录，bin 文件统一命名为 `firmware.bin`。新增设备只需在 `firmware/` 下创建对应设备组ID目录并放入 `firmware.bin` + `version` 文件，服务端零改动。
+> **设计要点**：固件按**设备组ID**（如 `keting-AC-23343313`）在 `OTA/` 下建立独立子目录，bin 文件统一命名为 `firmware.bin`。新增设备只需在 `OTA/` 下创建对应设备组ID目录并放入 `firmware.bin` + `version` 文件，服务端零改动。
+
+> **⚠️ 重要（路径层级）**：`ota-routes.js` 中固件根路径为 `const FIRMWARE_ROOT = __dirname;`，即**本模块所在目录 `OTA` 本身**（不含 `firmware` 子目录）。因此固件实读路径是 **`OTA/<设备组ID>/firmware.bin`** 与 **`OTA/<设备组ID>/version`**，与设备端 URL `http://<IP>:<PORT>/ota/<设备组ID>/version|firmware.bin` 一一对应。**切勿**在多套一层 `firmware/` 目录，否则会返回 `FAILED - not found`。
 
 ### 2.2 ota-routes.js 路由模块
 
@@ -94,10 +97,10 @@ iot-web-ai/v11/
 
 | 服务文件 | 挂载代码 | 端口 |
 |---|---|---|
-| [server-config.js](file:///d:/.openclaw/workspace/iot-web-ai/v11/server-config.js#L766) | `app.use(require('./OTA/ota-routes'))` | 6001（CONFIG_SERVICE_PORT） |
-| [server-control-tcp.js](file:///d:/.openclaw/workspace/iot-web-ai/v11/server-control-tcp.js#L604) | `app.use(require('./OTA/ota-routes'))` | 6002（CONTROL_SERVICE_PORT）★ |
+| [server-config.js](file:///d:/.openclaw/workspace/iot-web-ai/v11/server-config.js#L766) | `app.use(require('./OTA/ota-routes'))` | 3001（CONFIG_SERVICE_PORT） |
+| [server-control-tcp.js](file:///d:/.openclaw/workspace/iot-web-ai/v11/server-control-tcp.js#L604) | `app.use(require('./OTA/ota-routes'))` | 3002（CONTROL_SERVICE_PORT）★ |
 
-> 设备端默认使用 6002 端口（控制服务），因控制服务常驻运行且与设备交互最密切。6001 端口同样可用，作为备用。
+> 设备端默认使用 3002 端口（控制服务），因控制服务常驻运行且与设备交互最密切。3001 端口同样可用，作为备用。
 
 ---
 
@@ -110,11 +113,11 @@ iot-web-ai/v11/
 | 参数 | 值 | 说明 | 代码行 |
 |---|---|---|---|
 | `FW_VERSION` | `"1.4.0"` | 当前固件版本号，发布新固件时需同步递增 | [L61](file:///d:/.openclaw/workspace/ESP/ESP12_IoT_AC01/ESP12_IoT_AC01.ino#L61) |
-| `otaVersionUrl` | `http://192.168.1.149:6002/ota/keting-AC-23343313/version` | 版本检查接口（使用设备组ID） | [L62](file:///d:/.openclaw/workspace/ESP/ESP12_IoT_AC01/ESP12_IoT_AC01.ino#L62) |
-| `otaBinUrl` | `http://192.168.1.149:6002/ota/keting-AC-23343313/firmware.bin` | 固件下载地址（使用设备组ID） | [L63](file:///d:/.openclaw/workspace/ESP/ESP12_IoT_AC01/ESP12_IoT_AC01.ino#L63) |
+| `otaVersionUrl` | `http://<your-IP>:3002/ota/keting-AC-23343313/version` | 版本检查接口（使用设备组ID） | [L62](file:///d:/.openclaw/workspace/ESP/ESP12_IoT_AC01/ESP12_IoT_AC01.ino#L62) |
+| `otaBinUrl` | `http://<your-IP>:3002/ota/keting-AC-23343313/firmware.bin` | 固件下载地址（使用设备组ID） | [L63](file:///d:/.openclaw/workspace/ESP/ESP12_IoT_AC01/ESP12_IoT_AC01.ino#L63) |
 | `OTA_HOLD_TIMEOUT_MS` | `180000`（3分钟） | 方式二保持唤醒的超时时间 | — |
 
-> URL 中的 IP（192.168.1.149）取自 `.env` 的 `SERVER_IP`，端口（6002）取自 `.env` 的 `CONTROL_SERVICE_PORT`。URL 路径中的 `keting-AC-23343313` 为**设备组ID**（非单元ID）。
+> URL 中的 IP（<your-IP>）取自 `.env` 的 `SERVER_IP`，端口（3002）取自 `.env` 的 `CONTROL_SERVICE_PORT`。URL 路径中的 `keting-AC-23343313` 为**设备组ID**（非单元ID）。
 
 ### 3.2 方式一：HTTP 自动拉取升级
 
@@ -229,8 +232,8 @@ MQTTX发布 retained "OTA" 到 kg01/control
 // OTA地址 = .env的SERVER_IP + CONTROL_SERVICE_PORT
 // URL路径使用设备组ID（如 keting-AC-23343313），不是单元ID
 const char* FW_VERSION    = "1.4.0";  // 当前固件版本号，发布新固件时递增
-const char* otaVersionUrl = "http://192.168.1.149:6002/ota/keting-AC-23343313/version";
-const char* otaBinUrl     = "http://192.168.1.149:6002/ota/keting-AC-23343313/firmware.bin";
+const char* otaVersionUrl = "http://<your-IP>:3002/ota/keting-AC-23343313/version";
+const char* otaBinUrl     = "http://<your-IP>:3002/ota/keting-AC-23343313/firmware.bin";
 ```
 
 > `FW_VERSION` 必须与服务器 `version` 文件保持同步：发布新固件时两者一起递增，否则设备每次唤醒都会重复下载同一固件。
@@ -490,7 +493,159 @@ void setup() {
 | 成功后行为 | 直接重启 | 直接重启 |
 | 失败后行为 | 继续正常流程 | 继续进入DeepSleep |
 
-### 4.7 串口日志示例
+### 4.7 正常设备（非低功耗、常驻在线）的 OTA 实现差异
+
+前面章节以 ESP12F（AC01，DeepSleep 低功耗设备）为例。**正常设备（非低功耗、常驻在线）** 的 OTA 实现与低功耗设备的区别仅在于**触发时机**：低功耗设备每次唤醒只能利用短暂的在线窗口检测 OTA；正常设备常驻在线，无需依赖唤醒窗口，而是在 `loop()` 中**每个 N 个心跳周期自动检测一次**（默认每 60 个周期，每周期约 60 秒 ≈ 每 60 分钟）。
+
+两种设备共用同一份 `checkHttpOta()` 与 `compareVersion()` 代码与服务端接口，改动点如下。
+
+#### 4.7.1 触发方式对比
+
+| 维度 | 低功耗设备（AC01） | 正常设备（常驻在线） |
+|---|---|---|
+| 触发位置 | `setup()` 步骤4（每次唤醒，MQTT之前） | `loop()` 内按心跳周期计数 |
+| 触发条件 | 每次唤醒无条件执行 | 心跳计数器达到阈值（默认60个周期） |
+| 依赖 | 仅需WiFi | 需WiFi + 已跑心跳循环 |
+| 检测频率 | 每个唤醒周期（默认≤5分钟一次） | 每60个心跳周期（默认≈60分钟一次） |
+| 常驻 Assistant 功能 | 保留ArduinoOTA持续运行 | ArduinoOTA持续运行 |
+
+#### 4.7.2 配置参数
+
+**源文件**：[ESP8266_IoT_sdj.ino](file:///d:/.openclaw/workspace/ESP/ESP8266_IoT_sdj/ESP8266_IoT_sdj.ino)
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| `FW_VERSION` | `"1.0.0"` | 当前固件版本号，发布新固件时需同步递增 |
+| `otaVersionUrl` | `http://<your-IP>:3002/ota/baomujian-sdj-40858013/version` | 版本检查接口（使用设备组ID） |
+| `otaBinUrl` | `http://<your-IP>:3002/ota/baomujian-sdj-40858013/firmware.bin` | 固件下载地址（使用设备组ID） |
+| `OTA_CHECK_HEARTBEATS` | `60` | 每60个heartbeat周期（每周期60秒）自动检测一次OTA |
+
+> 头文件同样需要 `ESP8266HTTPClient.h` + `ESP8266httpUpdate.h`。URL 路径使用**设备组ID**（`baomujian-sdj-40858013`），与服务端 `OTA/<设备组ID>/` 目录对应。
+
+#### 4.7.3 compareVersion() 与 checkHttpOta() 完整代码
+
+`compareVersion()` 与 `checkHttpOta()` 与低功耗设备完全一致（直接复用，无需改动）：
+
+```cpp
+// 版本号比较: a>b返回1, a==b返回0, a<b返回-1（支持x.y.z格式）
+int compareVersion(const String& a, const String& b) {
+  int av[3] = {0}, bv[3] = {0};
+  sscanf(a.c_str(), "%d.%d.%d", &av[0], &av[1], &av[2]);
+  sscanf(b.c_str(), "%d.%d.%d", &bv[0], &bv[1], &bv[2]);
+  for (int i = 0; i < 3; i++) {
+    if (av[i] != bv[i]) return (av[i] > bv[i]) ? 1 : -1;
+  }
+  return 0;
+}
+
+// 方式一：HTTP自动拉取升级（正常设备周期性调用）。
+// 全容错设计：任何异常都静默跳过，不影响正常控制与心跳流程。
+// 升级成功时 ESPhttpUpdate 内部直接重启，升级失败则继续正常流程。
+void checkHttpOta() {
+  WiFiClient wc;
+  HTTPClient http;
+
+  // 第1步：请求版本号接口
+  Serial.print("检查固件版本...");
+  if (!http.begin(wc, otaVersionUrl)) {
+    Serial.println("URL无效，跳过OTA检查");
+    return;
+  }
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    Serial.printf("服务器不可达(%d)，跳过OTA检查\n", code);
+    return;
+  }
+  String remoteVersion = http.getString();
+  remoteVersion.trim();
+  http.end();
+
+  // 第2步：版本比对
+  Serial.print("服务器版本 ");
+  Serial.print(remoteVersion);
+  Serial.print("，本地版本 ");
+  Serial.println(FW_VERSION);
+
+  if (compareVersion(remoteVersion, FW_VERSION) <= 0) {
+    Serial.println("已是最新版本，无需升级");
+    return;
+  }
+
+  // 第3步：下载固件并写入Flash
+  Serial.println("发现新版本，开始下载固件升级...");
+  t_httpUpdate_return ret = ESPhttpUpdate.update(wc, otaBinUrl);
+  // 升级成功时ESP8266httpUpdate直接重启，以下代码不会执行
+
+  // 第4步：处理升级失败的情况
+  switch (ret) {
+    case HTTP_UPDATE_FAILED:
+      Serial.printf("固件下载失败: %s，继续正常流程\n",
+                    ESPhttpUpdate.getLastErrorString().c_str());
+      break;
+    case HTTP_UPDATE_NO_UPDATES:
+      Serial.println("服务器无可用更新，继续正常流程");
+      break;
+    case HTTP_UPDATE_OK:
+      Serial.println("升级成功，重启中...");
+      break;
+  }
+}
+```
+
+#### 4.7.4 loop() 中的周期触发
+
+正常设备在 `loop()` 中维护一个心跳周期计数器，每检测到一次心跳（60秒）就递增，达到 `OTA_CHECK_HEARTBEATS`（默认60）后调用 `checkHttpOta()`：
+
+```cpp
+void loop() {
+  // OTA处理（方式二：ArduinoOTA 常驻运行，随时可由Arduino IDE上传）
+  ArduinoOTA.handle();
+
+  // 保持MQTT连接
+  if (!client.connected()) {
+    reconnect();
+  }
+  client.loop();
+
+  // 定时上报状态与心跳（每60秒）
+  static unsigned long lastPublish = 0;
+  static int otaCheckCounter = 0;  // 心跳周期计数器，用于周期性自动检测OTA
+  if (millis() - lastPublish > 60000) {
+    lastPublish = millis();
+    publishState();
+    publishHeartbeat();
+
+    // 周期自动检测OTA（正常设备非低功耗，不在唤醒时检测；
+    // 每 OTA_CHECK_HEARTBEATS 个心跳周期调用一次checkHttpOta）
+    otaCheckCounter++;
+    if (otaCheckCounter >= OTA_CHECK_HEARTBEATS) {
+      otaCheckCounter = 0;
+      checkHttpOta();
+    }
+  }
+}
+```
+
+#### 4.7.5 正常设备串口日志示例
+
+方式一：发现新版本并升级（设备自动重启，串口可能短暂中断）
+
+```
+检查固件版本...服务器版本 1.1.0，本地版本 1.0.0
+发现新版本，开始下载固件升级...
+```
+
+方式一：未发现新版本（静默跳过）
+
+```
+检查固件版本...服务器版本 1.0.0，本地版本 1.0.0
+已是最新版本，无需升级
+```
+
+> **时序说明**：正常设备方式二的 ArduinoOTA 常驻运行，天然支持每次上线随时手动上传，无需像低功耗设备那样靠 MQTT retained "OTA" 指令保持在线窗口。
+
+### 4.8 串口日志示例（低功耗设备 AC01）
 
 #### 方式一：发现新版本并升级
 
@@ -539,7 +694,7 @@ void setup() {
 参数已保存到RTC内存
 
 ==== 进入OTA模式，保持唤醒3分钟等待固件上传 ====
-OTA主机名: esp12f-ac01  IP: 192.168.1.142
+OTA主机名: esp12f-ac01  IP: your-ip
 请在Arduino IDE 工具->端口 选择网络端口上传固件
 （Arduino IDE点击上传后...）
 OTA开始上传: 程序固件
@@ -606,10 +761,10 @@ OTA上传完成，重启加载新固件...
 步骤1: Arduino IDE → 项目 → 导出已编译的二进制文件 → 得到 .bin
 
 步骤2: 复制bin文件到固件目录（按设备组ID建子目录，bin统一命名firmware.bin）:
-  OTA/firmware/keting-AC-23343313/firmware.bin
+  OTA/keting-AC-23343313/firmware.bin
 
 步骤3: 递增版本号文件:
-  OTA/firmware/keting-AC-23343313/version
+  OTA/keting-AC-23343313/version
   内容从 1.4.0 改为 1.5.0
 
 步骤4: 同步设备端代码的 FW_VERSION 为 1.5.0（防止下轮重复升级）
@@ -664,6 +819,8 @@ OTA上传完成，重启加载新固件...
 | 版本管理 | version文件 + FW_VERSION | IDE直接上传，无版本号 |
 | URL路径 | 使用设备组ID | 使用单元ID（MQTT主题） |
 
+> **注**：方式一的触发频率随设备类型而异——低功耗设备每唤醒周期检查一次（≤5分钟），正常设备在 `loop()` 中每 N 个心跳周期检查一次（默认约 60 分钟），见 [§4.7](#47-正常设备非低功耗常驻在线的-ota-实现差异)。
+
 ---
 
 ## 七、依赖与库
@@ -696,10 +853,10 @@ OTA上传完成，重启加载新固件...
 
 ### 步骤1：创建固件目录
 
-在 `OTA/firmware/` 下按**设备组ID**创建子目录，放入 `firmware.bin` 和 `version` 文件：
+在 `OTA/` 下按**设备组ID**创建子目录，放入 `firmware.bin` 和 `version` 文件：
 
 ```
-OTA/firmware/<新设备组ID>/
+OTA/<新设备组ID>/
   ├─ firmware.bin    （统一命名，从Arduino IDE导出）
   └─ version          内容: 1.0.0
 ```
@@ -710,13 +867,16 @@ OTA/firmware/<新设备组ID>/
 
 ```cpp
 const char* FW_VERSION    = "1.0.0";
-const char* otaVersionUrl = "http://192.168.1.149:6002/ota/<新设备组ID>/version";
-const char* otaBinUrl     = "http://192.168.1.149:6002/ota/<新设备组ID>/firmware.bin";
+const char* otaVersionUrl = "http://<your-IP>:3002/ota/<新设备组ID>/version";
+const char* otaBinUrl     = "http://<your-IP>:3002/ota/<新设备组ID>/firmware.bin";
 ```
 
 ### 步骤3：复制 checkHttpOta() 函数
 
-将 `checkHttpOta()` 和 `compareVersion()` 函数复制到新设备代码，在 WiFi 连接成功后调用。
+将 `checkHttpOta()` 和 `compareVersion()` 函数复制到新设备代码，并选择触发位置：
+
+- **低功耗设备**（DeepSleep）：WiFi 连接成功后（`setup()` 步骤4，MQTT 之前）调用一次
+- **正常设备**（常驻在线）：在 `loop()` 的心跳分支按 `OTA_CHECK_HEARTBEATS` 个周期累计调用一次（见 [§4.7](#47-正常设备非低功耗常驻在线的-ota-实现差异)）
 
 > 服务端**零改动**，两个服务文件已挂载通用路由。
 
@@ -726,9 +886,9 @@ const char* otaBinUrl     = "http://192.168.1.149:6002/ota/<新设备组ID>/firm
 
 | 现象 | 可能原因 | 排查方法 |
 |---|---|---|
-| 设备串口显示"服务器不可达" | Node服务未启动 / IP错误 / 端口被防火墙拦截 | 浏览器访问 `http://192.168.1.149:6002/ota/keting-AC-23343313/version`，应返回版本号 |
+| 设备串口显示"服务器不可达" | Node服务未启动 / IP错误 / 端口被防火墙拦截 | 浏览器访问 `http://<your-IP>:3002/ota/keting-AC-23343313/version`，应返回版本号 |
 | 设备串口显示"已是最新版本"但固件未更新 | version文件和FW_VERSION相同 | 确认version文件内容 > 代码中的FW_VERSION |
-| 设备串口显示"固件下载失败: 404" | bin文件不存在 / 文件名不是firmware.bin / 目录用了单元ID而非设备组ID | 确认路径为 `OTA/firmware/<设备组ID>/firmware.bin` |
+| 设备串口显示"固件下载失败: 404" | bin文件不存在 / 文件名不是firmware.bin / 目录用了单元ID而非设备组ID | 确认路径为 `OTA/<设备组ID>/firmware.bin` |
 | OTA服务日志GET version SUCCESS但GET firmware FAILED | version文件在正确位置但bin文件不在 | 检查bin文件名是否为 `firmware.bin`（不是 `<unitId>.bin`） |
 | 升级后仍重复下载（无限循环） | bin文件不是最新源码编译的，FW_VERSION未更新 | 重新从Arduino IDE导出bin，确认FW_VERSION与version文件一致 |
 | 方式二设备未收到OTA指令 | retained消息未成功发布 / 主题错误 | MQTTX订阅 `iot/device/<单元ID>/control`，确认能收到retained消息 |
@@ -738,6 +898,61 @@ const char* otaBinUrl     = "http://192.168.1.149:6002/ota/<新设备组ID>/firm
 | OTA服务器日志无访问记录 | 设备URL配置错误 / 设备未连接WiFi | 检查设备串口的WiFi连接状态和URL字符串 |
 | 设备显示离线但心跳正常 | server-status-ws.js的MQTT订阅断线后未自动重订阅 | 重启Node服务：`npm run pm2-restart` |
 | 离线日志每30秒重复刷屏 | 离线去重逻辑未生效（旧代码） | 重启Node服务加载最新代码 |
+
+---
+
+## 九·附、OTA 日志不落盘的排障实录（实战经验）
+
+> 本节记录一次真实排障：服务端 `[OTA]` 日志始终不出现 / 无法确认设备 OTA 状态。问题集中在三个容易踩的坑，均已闭环修复。
+
+### 问题现象
+1. 设备请求 OTA，但服务端日志里没有任何 `[OTA]` 记录。
+2. `curl http://<IP>:3002/OTA/<组ID>/version` 能返回版本号，但响应头是 `Content-Type: application/octet-stream`（**不是** OTA 路由应有的 `text/plain`）。
+3. `tail -f <pm2日志> | grep OTA` 无输出。
+
+### 根因1：OTA 路由挂载在 `express.static` 之后 → 被静态文件服务抢答
+- **表现**：`/ota/<组ID>/version`、`/ota/<组ID>/firmware.bin` 被 `express.static` 当作磁盘普通文件返回（`octet-stream`），OTA 路由与 `[OTA]` 日志**完全不触发**。
+- **修复**：必须让 OTA 路由**先于** `express.static` 挂载。
+  ```js
+  // ✅ 正确顺序：OTA 路由在前
+  app.use(require('./OTA/ota-routes'));
+  app.use(express.static(path.join(__dirname, './'), { dotfiles: 'deny' }));
+
+  // ❌ 错误顺序：static 会先拦截 /ota/* 路径
+  app.use(express.static(path.join(__dirname, './'), { dotfiles: 'deny' }));
+  app.use(require('./OTA/ota-routes'));
+  ```
+- **判别口诀**：OTA 正常返回应为 `Content-Type: text/plain`（version）与 `application/octet-stream`（firmware）；若 version 接口也返回 `octet-stream`，说明被 static 抢答了。
+
+### 根因2：模块加载失败 `Cannot find module './OTA/ota-routes'`
+- **表现**：pm2 日志反复报 `Error: Cannot find module './OTA/ota-routes'`。
+- **根因**：Linux 上**软链 + 相对路径 + 目录大小写**三重因素导致 `require` 解析失败（`OTA` 与 `ota` 是软链指向同一实体目录）。
+- **修复**：`require` 改用**绝对路径**（按服务器实际实体路径写）：
+  ```js
+  app.use(require('~/home-assistant/iot-web-ai-bak/ota/ota-routes'));
+  ```
+
+### 根因3：固件路径层级不匹配 `OTA/firmware/<组ID>/` vs `OTA/<组ID>/`
+- **表现**：`[OTA] ... GET version <组ID> - FAILED - not found`（日志有了，但 404）。
+- **根因**：`ota-routes.js` 的 `FIRMWARE_ROOT` 曾为 `path.join(__dirname, 'firmware')`（多一层 `firmware` 子目录），而设备端 URL 与固件实际存放位置是 `OTA/<组ID>/`（不带 `firmware` 层），两者不一致。
+- **修复**：统一为 `const FIRMWARE_ROOT = __dirname;`（固件根 = `OTA` 本身），并确保固件目录与设备端 URL 严格一一对应。
+  ```bash
+  # 目录应长这样（无 firmware 层）
+  OTA/<设备组ID>/
+    ├─ firmware.bin
+    └─ version
+  ```
+
+### 验证通过的闭环标准（三者同时满足才算打通）
+1. 挂载顺序：`grep -n` 中 `ota-routes` 行号 **小于** `express.static` 行号。
+2. 响应类型：`curl -si .../version` 返回 `Content-Type: text/plain`（非 octet-stream）。
+3. 日志落盘：`tail -n 3 <pm2日志> | grep OTA` 出现：
+   ```
+   [OTA] ... GET version <组ID> - SUCCESS - <版本号>
+   [OTA] ... GET firmware <组ID> - SUCCESS - <字节数>字节
+   ```
+
+> **重要认知**：`[OTA]` 日志是**请求触发型**（仅在设备/curl 访问 version/firmware 时打印），不是服务启动横幅。若没有设备请求，日志自然为空，这是正常的。
 
 ---
 
@@ -759,12 +974,13 @@ const char* otaBinUrl     = "http://192.168.1.149:6002/ota/<新设备组ID>/firm
 发布新固件前逐项确认：
 
 - [ ] Arduino IDE 导出 .bin 文件（确认源码中 FW_VERSION 已递增）
-- [ ] bin 文件命名为 `firmware.bin` 并覆盖到 `OTA/firmware/<设备组ID>/` 目录
-- [ ] 递增 `OTA/firmware/<设备组ID>/version` 文件内容（与 FW_VERSION 一致）
+- [ ] bin 文件命名为 `firmware.bin` 并覆盖到 `OTA/<设备组ID>/` 目录
+- [ ] 递增 `OTA/<设备组ID>/version` 文件内容（与 FW_VERSION 一致）
+- [ ] `OTA/ota-routes.js` 的 `FIRMWARE_ROOT` 为 `__dirname`（固件根 = `OTA` 本身，无 `firmware/` 层）
 - [ ] 确认 bin 文件是最新源码编译的（防止无限循环升级）
-- [ ] 确认 Node 服务正在运行（6002端口可访问）
-- [ ] 浏览器访问 `http://<SERVER_IP>:6002/ota/<设备组ID>/version` 确认返回正确版本号
-- [ ] 浏览器访问 `http://<SERVER_IP>:6002/ota/<设备组ID>/firmware.bin` 确认能下载文件
+- [ ] 确认 Node 服务正在运行（3002端口可访问）
+- [ ] 浏览器访问 `http://<SERVER_IP>:3002/ota/<设备组ID>/version` 确认返回正确版本号
+- [ ] 浏览器访问 `http://<SERVER_IP>:3002/ota/<设备组ID>/firmware.bin` 确认能下载文件
 - [ ] 等待设备下个唤醒周期，观察串口日志确认升级成功
 - [ ] 升级后验证设备温控功能正常
 - [ ] 升级后验证心跳正常（前端不再显示离线）
@@ -780,3 +996,5 @@ const char* otaBinUrl     = "http://192.168.1.149:6002/ota/<新设备组ID>/firm
 | 1.2.0 | 2026-08-31 | 新增心跳：每周期发布kg01状态刷新在线检测 |
 | 1.3.0 | 2026-08-31 | publishKg01State返回值检查 + 心跳3次重试 |
 | 1.4.0 | 2026-09-01 | 滞回控制修复：>=/<=边界触发 + 舵机往返(start→end→start) + 状态保持 + OTA路径改用设备组ID + bin统一命名firmware.bin |
+| 1.5.0 | 2026-10-21 | 新增正常设备（非低功耗、常驻在线）OTA方式：在loop()中每60个心跳周期自动检测HTTP升级，ArduinoOTA保持常驻（ESP8266_IoT_sdj） |
+| 1.6.0 | 2026-10-22 | OTA路径层级统一为 `OTA/<设备组ID>/`（`FIRMWARE_ROOT=__dirname`，去除 `firmware/` 中间层）；排障：路由挂载顺序先于express.static、模块绝对路径、日志闭环验证 |
