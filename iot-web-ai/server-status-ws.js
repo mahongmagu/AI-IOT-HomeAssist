@@ -4,6 +4,7 @@ const WebSocket = require('ws');
 const mqtt = require('mqtt');
 const fs = require('fs');
 const path = require('path');
+const { verifyWsAuthToken } = require('./ws-auth');
 
 // 为所有日志添加时间戳
 const originalConsoleLog = console.log.bind(console);
@@ -43,6 +44,7 @@ function getServerIP() {
 // 配置优先级：环境变量 > 自动获取 > 默认值
 const SERVER_IP = process.env.SERVER_IP || getServerIP();
 const WS_PORT = parseInt(process.env.WS_PORT) || 8084; // 外网WebSocket状态服务端口
+const WS_AUTH_SECRET = process.env.WS_AUTH_SECRET || '';
 
 // MQTT主题配置（必须在loadDeviceConfigs之前定义）
 const MQTT_TOPIC_PREFIX = process.env.MQTT_TOPIC_PREFIX || 'iot/device';
@@ -306,7 +308,31 @@ console.log(`设备离线检测已启动 - 普通设备超时: ${OFFLINE_TIMEOUT
 const mqttClient = mqtt.connect(MQTT_EXTERNAL_WS_SERVER, mqttOptions);
 
 // 创建WebSocket服务器（外网）
-const wss = new WebSocket.Server({ port: WS_PORT, host: '0.0.0.0' });
+const wss = new WebSocket.Server({
+  port: WS_PORT,
+  host: '0.0.0.0',
+  verifyClient: (info, done) => {
+    let token = '';
+    try {
+      token = new URL(info.req.url, 'http://localhost').searchParams.get('token') || '';
+    } catch (error) {
+      done(false, 400, 'Bad Request');
+      return;
+    }
+
+    if (Buffer.byteLength(WS_AUTH_SECRET, 'utf8') < 32 ||
+        !verifyWsAuthToken(WS_AUTH_SECRET, token)) {
+      done(false, 401, 'Unauthorized');
+      return;
+    }
+
+    done(true);
+  }
+});
+
+if (Buffer.byteLength(WS_AUTH_SECRET, 'utf8') < 32) {
+  console.error('WS_AUTH_SECRET未配置或长度不足32字节，状态WebSocket连接将被拒绝');
+}
 
 wss.on('connection', (ws, req) => {
   console.log('新的WebSocket状态连接（外网）:', req.socket.remoteAddress);

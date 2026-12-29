@@ -25,6 +25,10 @@ interface ControlResult {
   error?: Error;
 }
 
+interface WsAuthResponseData {
+  token?: string;
+}
+
 @Entry
 @ComponentV2
 struct Index {
@@ -925,6 +929,11 @@ struct Index {
       );
       
       if (response.success) {
+        const authData = response.data as WsAuthResponseData | null;
+        if (!authData || typeof authData.token !== 'string' || authData.token.length === 0) {
+          throw new Error('服务器未返回有效的WebSocket认证令牌');
+        }
+
         hilog.info(LOG_DOMAIN, LOG_TAG, 'Login successful');
         
         // 登录成功，清除失败记录
@@ -944,7 +953,7 @@ struct Index {
         this.isServerConfigured = true;
         
         // 连接到服务器加载设备
-        this.connectToServer();
+        this.connectToServer(authData.token);
         
         this.showToastMessage('登录成功');
       } else {
@@ -1003,16 +1012,17 @@ struct Index {
     }
   }
 
-  private connectToServer() {
+  private connectToServer(authToken: string) {
     // 连接到服务端的逻辑
     this.loadDeviceGroups();
     
     // 初始化WebSocket连接以接收实时状态更新
-    this.initWebSocket();
+    this.initWebSocket(authToken);
   }
 
-  private initWebSocket(): void {
+  private initWebSocket(authToken: string): void {
     const wsService = WebSocketService.getInstance();
+    wsService.setAuthToken(authToken);
     
     // 设置状态更新回调
     wsService.setCallback((message: StateUpdateMessage) => {

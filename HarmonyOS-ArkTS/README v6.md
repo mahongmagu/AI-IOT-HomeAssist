@@ -117,6 +117,8 @@ entry/src/main/ets/
 # 或在DevEco Studio中点击"Build" -> "Build Hap(s)/App(s)"
 ```
 
+签名证书和口令请在本机的 DevEco Studio 中配置，不要写入受版本控制的 `build-profile.json5`。未配置本地签名时，构建产物不会签名。
+
 ### 运行项目
 1. 连接HarmonyOS设备或启动模拟器
 2. 在DevEco Studio中点击运行按钮（绿色三角形）

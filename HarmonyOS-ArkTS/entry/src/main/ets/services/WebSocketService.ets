@@ -40,6 +40,7 @@ export class WebSocketService {
   private stateUpdateCallback: ((message: StateUpdateMessage) => void) | null = null;
   private connectionCallback: ((connected: boolean) => void) | null = null;
   private socket: webSocket.WebSocket | null = null;
+  private authToken: string = '';
   private heartbeatTimer: number | undefined = undefined;
   private connectionTimer: number | undefined = undefined;
 
@@ -64,6 +65,13 @@ export class WebSocketService {
     this.connectionCallback = callback;
   }
 
+  setAuthToken(token: string): void {
+    if (!token) {
+      throw new Error('WebSocket认证令牌不能为空');
+    }
+    this.authToken = token;
+  }
+
   connect(): void {
     if (this.isConnected) {
       return;
@@ -81,7 +89,7 @@ export class WebSocketService {
       return;
     }
 
-    hilog.info(LOG_DOMAIN, LOG_TAG, `Connecting to WebSocket: ${wsUrl}`);
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'Connecting to authenticated WebSocket endpoint');
 
     try {
       // Create WebSocket instance
@@ -353,13 +361,13 @@ export class WebSocketService {
 
   private buildWsUrl(): string | null {
     const wsUrl = ServerConfig.getWebSocketUrl();
-    if (!wsUrl) {
-      hilog.error(LOG_DOMAIN, LOG_TAG, 'Cannot build WebSocket URL - server address not configured');
+    if (!wsUrl || !this.authToken) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'Cannot build WebSocket URL - server address or authentication token missing');
       return null;
     }
     
-    hilog.info(LOG_DOMAIN, LOG_TAG, `Built WebSocket URL: ${wsUrl}`);
-    return wsUrl;
+    const separator = wsUrl.includes('?') ? '&' : '?';
+    return `${wsUrl}${separator}token=${encodeURIComponent(this.authToken)}`;
   }
 
   updateDeviceGroupState(deviceGroups: DeviceGroup[], message: StateUpdateMessage): DeviceGroup[] {

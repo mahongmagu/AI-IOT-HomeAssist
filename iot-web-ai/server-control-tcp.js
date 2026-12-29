@@ -7,11 +7,13 @@ const path = require('path');
 const rateLimit = require('express-rate-limit');
 const { ChatOllama } = require('@langchain/ollama');
 const DataManager = require('./data-manager');
+const { createWsAuthToken } = require('./ws-auth');
 const fs = require('fs');
 const http = require('http');
 
 const app = express();
 const dataManager = new DataManager('./devices.json');
+const WS_AUTH_SECRET = process.env.WS_AUTH_SECRET || '';
 
 const CONFIG_SERVICE_PORT = parseInt(process.env.CONFIG_SERVICE_PORT) || 6001;
 
@@ -1216,6 +1218,11 @@ app.post('/api/auth', (req, res) => {
       res.status(400).json({ code: 400, msg: '请输入用户名和密码' });
       return;
     }
+
+    if (Buffer.byteLength(WS_AUTH_SECRET, 'utf8') < 32) {
+      res.status(503).json({ code: 503, msg: 'WebSocket认证未配置，请设置至少32字节的 WS_AUTH_SECRET' });
+      return;
+    }
     
     console.log(`[认证] 用户 ${username} 尝试通过服务器认证...`);
     
@@ -1239,7 +1246,8 @@ app.post('/api/auth', (req, res) => {
     clearTimeout(timeout);
     authClient.end();
     console.log(`[认证] 用户 ${username} 认证成功`);
-    res.json({ code: 200, msg: '认证成功' });
+    const token = createWsAuthToken(WS_AUTH_SECRET, username);
+    res.json({ code: 200, msg: '认证成功', data: { token } });
   });
   
   authClient.on('error', (error) => {
